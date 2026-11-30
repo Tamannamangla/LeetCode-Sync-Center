@@ -18,6 +18,23 @@ from leetcode_fetcher import fetch_problem_details
 app = Flask(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
+
+def load_env():
+    env_file = BASE_DIR / '.env'
+    if env_file.exists():
+        try:
+            with open(env_file, 'r', encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith('#') and '=' in line:
+                        k, v = line.split('=', 1)
+                        k, v = k.strip(), v.strip()
+                        if k and v:
+                            os.environ[k] = v
+        except Exception:
+            pass
+
+load_env()
 STORE_FILE = BASE_DIR / "problems_store.json"
 CLASSWORK_FILE = BASE_DIR / "classwork_store.json"
 EXCEL_FILE = BASE_DIR / "Nelsen DSA Practice Problems_ACCOUNT_CHECKED.xlsx"
@@ -79,6 +96,37 @@ def get_current_profile():
     profiles, _ = load_profiles()
     pid = get_current_profile_id()
     return profiles.get(pid, profiles.get('tamanna', DEFAULT_PROFILES['tamanna']))
+
+def get_profile_credentials(profile_id=None):
+    if profile_id is None:
+        profile_id = get_current_profile_id()
+    profiles, _ = load_profiles()
+    p = profiles.get(profile_id, {})
+    
+    # If tamanna, fall back to .env if not set on profile
+    if profile_id == 'tamanna':
+        l_sess = p.get('leetcode_session') or os.environ.get('LEETCODE_SESSION', '').strip()
+        l_csrf = p.get('leetcode_csrf') or os.environ.get('csrftoken', '').strip() or os.environ.get('LEETCODE_CSRF', '').strip()
+        gh_tok = p.get('github_token') or os.environ.get('GITHUB_TOKEN', '').strip()
+    else:
+        l_sess = p.get('leetcode_session', '').strip()
+        l_csrf = p.get('leetcode_csrf', '').strip()
+        gh_tok = p.get('github_token', '').strip()
+
+    return {
+        'leetcode_session': l_sess,
+        'leetcode_csrf': l_csrf,
+        'github_token': gh_tok,
+        'has_leetcode': bool(l_sess and l_csrf),
+        'has_github': bool(gh_tok)
+    }
+
+def get_profile_github_token(profile_id=None):
+    return get_profile_credentials(profile_id)['github_token']
+
+def get_profile_leetcode_cookies(profile_id=None):
+    creds = get_profile_credentials(profile_id)
+    return creds['leetcode_session'], creds['leetcode_csrf']
 
 def get_store_file_for(pid=None):
     if pid is None:
@@ -345,11 +393,14 @@ def generate_problem_files(slug, title, topic, difficulty):
 
     return folder_name, readme, java_code
 
-def commit_problem_to_github(slug, title, topic, difficulty, token=None):
+def commit_problem_to_github(slug, title, topic, difficulty, token=None, repo=None):
     if not token:
-        token = os.environ.get('GITHUB_TOKEN', '').strip()
+        token = get_profile_github_token()
     if not token:
-        return False, "GitHub Personal Access Token is required to commit directly to repository."
+        return False, "GitHub Personal Access Token is required to commit directly to repository. Please set your token in Profile Settings."
+
+    if not repo:
+        repo = get_profile_github_repo()
 
     folder_name, readme_content, java_content = generate_problem_files(slug, title, topic, difficulty)
 
@@ -366,7 +417,7 @@ def commit_problem_to_github(slug, title, topic, difficulty, token=None):
 
     import requests, base64
     for file_path, file_content, commit_msg in files:
-        url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{file_path}"
+        url = f"https://api.github.com/repos/{repo}/contents/{file_path}"
         try:
             get_res = requests.get(url, headers=headers, timeout=10)
             sha = get_res.json().get('sha') if get_res.status_code == 200 else None
@@ -393,12 +444,13 @@ def commit_problem_to_github(slug, title, topic, difficulty, token=None):
     gh_map[slug] = {
         'number': int(folder_name.split('-')[0]),
         'folder': folder_name,
-        'url': f"https://github.com/{GITHUB_REPO}/tree/main/{folder_name}"
+        'url': f"https://github.com/{repo}/tree/main/{folder_name}"
     }
-    with open(GITHUB_CACHE_FILE, 'w', encoding='utf-8') as f:
+    c_file = get_github_cache_file()
+    with open(c_file, 'w', encoding='utf-8') as f:
         json.dump(gh_map, f, indent=2)
 
-    return True, f"Committed {folder_name} to {GITHUB_REPO}"
+    return True, f"Committed {folder_name} to {repo}"
 
 def perform_full_sync(source='Scheduler'):
     settings = load_sync_settings()
@@ -408,8 +460,20 @@ def perform_full_sync(source='Scheduler'):
         'status': 'Running',
         'details': ''
     }
+    creds = get_profile_credentials()
+    if not creds['has_leetcode']:
+        sync_entry['status'] = 'Skipped'
+        sync_entry['details'] = 'LeetCode session cookies not configured for this profile (Manual Mode). Questions can be toggled manually with 1 click.'
+        settings['last_sync_time'] = sync_entry['timestamp']
+        settings['last_sync_status'] = 'Skipped'
+        settings['last_sync_message'] = sync_entry['details']
+        settings.setdefault('history', []).insert(0, sync_entry)
+        settings['history'] = settings['history'][:20]
+        save_sync_settings(settings)
+        return sync_entry
+
     try:
-        session_cookie, csrf = checker.get_session_and_csrf()
+        session_cookie, csrf = creds['leetcode_session'], creds['leetcode_csrf']
         slugs, titles, total = checker.fetch_submissions(session_cookie, csrf)
         save_cached_submissions(slugs, titles, total)
 
@@ -431,7 +495,7 @@ def perform_full_sync(source='Scheduler'):
 
         committed_count = 0
         if settings.get('auto_commit_enabled'):
-            token = os.environ.get('GITHUB_TOKEN', '').strip()
+            token = creds['github_token']
             if token:
                 for p in problems:
                     if p.get('account_status') == 'Already solved':
@@ -2660,7 +2724,10 @@ HTML_TEMPLATE = """
                 </div>
                 {% endfor %}
                 <div class="dropdown-divider"></div>
-                <button class="btn btn-secondary profile-add-action" onclick="openNewProfileModal()">
+                <button class="btn btn-secondary profile-add-action" style="margin-bottom: 0.35rem;" onclick="openProfileSettingsModal()">
+                  Profile & Auth Settings
+                </button>
+                <button class="btn btn-ghost profile-add-action" onclick="openNewProfileModal()">
                   + Connect Another LeetCode ID
                 </button>
               </div>
@@ -2670,6 +2737,7 @@ HTML_TEMPLATE = """
       </div>
       <div class="header-actions">
         <button id="themeBtn" class="theme-toggle-btn" onclick="toggleTheme()" title="Toggle theme">Theme</button>
+        <button class="btn btn-secondary" onclick="openProfileSettingsModal()" title="Profile identity and optional auto-sync credentials">Profile Settings</button>
         <button class="btn btn-secondary" onclick="pickRandomProblem()" title="Pick random unsolved question from sheet">Random Pick</button>
         <button class="btn btn-secondary" onclick="toggleUploadZone()">Upload Sheet</button>
         <button id="ghSyncBtn" class="btn btn-secondary" onclick="syncGithub()">Sync GitHub</button>
@@ -3620,7 +3688,7 @@ HTML_TEMPLATE = """
 
   <!-- Modal: Connect New User Profile -->
   <div id="newProfileModal" class="modal-overlay" onclick="closeNewProfileModal(event)">
-    <div class="modal-card" style="width: 480px;" onclick="event.stopPropagation()">
+    <div class="modal-card" style="width: 500px;" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
           <h3 style="font-size: 1.05rem; font-weight: 700;">Connect LeetCode & GitHub Profile</h3>
@@ -3644,6 +3712,31 @@ HTML_TEMPLATE = """
           <input type="text" id="newProfGithub" class="search-input" placeholder="e.g. alex/Programming-Abstractions" style="width: 100%; margin-top: 0.35rem; padding: 0.45rem 0.75rem;">
           <span style="font-size: 0.7rem; color: var(--text-dim); margin-top: 0.25rem; display: block;">Format: username/repo-name</span>
         </div>
+        
+        <!-- Expandable Advanced Credentials -->
+        <div style="margin-bottom: 1rem; border-top: 1px solid var(--border); padding-top: 0.75rem;">
+          <button type="button" class="btn btn-ghost" style="padding: 0.2rem 0; font-size: 0.76rem; color: var(--accent);" onclick="toggleNewProfAuth()">
+            <span id="newProfAuthToggleText">&#9656; Optional: Add Auto-Sync Credentials Now</span>
+          </button>
+          <div id="newProfAuthSection" style="display: none; margin-top: 0.65rem; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0.75rem;">
+            <p style="font-size: 0.72rem; color: var(--text-dim); margin-bottom: 0.65rem;">
+              You can leave these blank! New users do not need credentials to practice and can mark problems solved with 1 click.
+            </p>
+            <div style="margin-bottom: 0.5rem;">
+              <label style="font-size: 0.72rem; color: var(--text-muted);">LEETCODE_SESSION (optional)</label>
+              <input type="password" id="newProfLeetcodeSession" class="search-input" placeholder="For automated LeetCode dump" style="width: 100%; margin-top: 0.2rem; padding: 0.35rem 0.6rem; font-size: 0.76rem;">
+            </div>
+            <div style="margin-bottom: 0.5rem;">
+              <label style="font-size: 0.72rem; color: var(--text-muted);">csrftoken (optional)</label>
+              <input type="password" id="newProfLeetcodeCsrf" class="search-input" placeholder="LeetCode csrf token" style="width: 100%; margin-top: 0.2rem; padding: 0.35rem 0.6rem; font-size: 0.76rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.72rem; color: var(--text-muted);">GitHub Personal Access Token (optional)</label>
+              <input type="password" id="newProfGithubToken" class="search-input" placeholder="For automated repo commits" style="width: 100%; margin-top: 0.2rem; padding: 0.35rem 0.6rem; font-size: 0.76rem;">
+            </div>
+          </div>
+        </div>
+
         <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: var(--radius-sm); padding: 0.65rem 0.8rem; font-size: 0.74rem; color: var(--text-muted);">
           A dedicated copy of the 100 DSA Practice Problems will be initialized with 0 solved so you can track your personal progress without affecting other profiles.
         </div>
@@ -3651,6 +3744,103 @@ HTML_TEMPLATE = """
       <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.5rem;">
         <button class="btn btn-secondary" onclick="closeNewProfileModal()">Cancel</button>
         <button class="btn btn-primary" onclick="submitNewProfile()">Create & Switch Profile</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Profile & Optional Integrations Settings -->
+  <div id="profileSettingsModal" class="modal-overlay" onclick="closeProfileSettingsModal(event)">
+    <div class="modal-card" style="width: 540px;" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size: 1.05rem; font-weight: 700;">Profile & Optional Integrations</h3>
+          <p style="font-size: 0.76rem; color: var(--text-dim); margin-top: 0.2rem;">
+            Configure identity, repository targets, and optional credentials for automated syncing.
+          </p>
+        </div>
+        <button class="btn btn-ghost" style="padding: 0.2rem 0.5rem;" onclick="closeProfileSettingsModal()">&times;</button>
+      </div>
+      <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+        
+        <!-- Identity Section -->
+        <div style="margin-bottom: 1.1rem;">
+          <h4 style="font-size: 0.82rem; font-weight: 700; color: var(--text); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.65rem;">
+            Profile Identity
+          </h4>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.65rem;">
+            <div>
+              <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">Display Name</label>
+              <input type="text" id="profSettingName" class="search-input" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">LeetCode Username</label>
+              <input type="text" id="profSettingLeetcode" class="search-input" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
+            </div>
+          </div>
+          <div>
+            <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">GitHub Target Repository</label>
+            <input type="text" id="profSettingGithub" class="search-input" placeholder="username/repo-name" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
+            <span style="font-size: 0.68rem; color: var(--text-dim); margin-top: 0.2rem; display: block;">Solutions will be pushed into this repo if a PAT is provided.</span>
+          </div>
+        </div>
+
+        <!-- Authentication Banner Note -->
+        <div style="background: rgba(56, 189, 248, 0.06); border: 1px solid rgba(56, 189, 248, 0.18); border-radius: var(--radius-sm); padding: 0.7rem 0.85rem; margin-bottom: 1.1rem; font-size: 0.74rem; line-height: 1.45; color: var(--text-muted);">
+          <strong style="color: var(--accent);">When is Authentication Needed?</strong><br>
+          Zero authentication is required for day-to-day practice: searching, 1-click status toggles, notes, classwork, and exports work immediately. Authentication is strictly optional and only used for the 2 actions below:
+        </div>
+
+        <!-- Optional Integration 1: LeetCode -->
+        <div class="sync-setting-box" style="margin-bottom: 0.9rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+            <strong style="font-size: 0.84rem; color: var(--text);">1. LeetCode Auto-Pull Credentials</strong>
+            <span id="profLeetcodeBadge" class="badge badge-remaining">Manual Mode</span>
+          </div>
+          <p style="font-size: 0.73rem; color: var(--text-dim); margin-bottom: 0.65rem;">
+            LeetCode session cookies allow the app to bulk-import your accepted submissions. Without cookies, simply click any problem's badge in the table to toggle its status manually.
+          </p>
+          <div style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.65rem;">
+            <div>
+              <label style="font-size: 0.72rem; color: var(--text-muted);">LEETCODE_SESSION</label>
+              <input type="password" id="profSettingLeetcodeSession" class="search-input" placeholder="Leave blank to keep existing" style="width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.72rem; color: var(--text-muted);">csrftoken</label>
+              <input type="password" id="profSettingLeetcodeCsrf" class="search-input" placeholder="Leave blank to keep existing" style="width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+            </div>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <button type="button" class="btn btn-secondary" style="font-size: 0.74rem; padding: 0.3rem 0.6rem;" onclick="testLeetCodeCreds()">Test LeetCode Connection</button>
+            <span id="testLeetcodeFeedback" style="font-size: 0.72rem;"></span>
+          </div>
+        </div>
+
+        <!-- Optional Integration 2: GitHub PAT -->
+        <div class="sync-setting-box">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+            <strong style="font-size: 0.84rem; color: var(--text);">2. GitHub Auto-Push Token (PAT)</strong>
+            <span id="profGithubBadge" class="badge badge-remaining">Read-Only</span>
+          </div>
+          <p style="font-size: 0.73rem; color: var(--text-dim); margin-bottom: 0.65rem;">
+            Reading public repositories requires no token. A Personal Access Token with <code>repo</code> scope is only needed to auto-create solution folders and commit <code>.java</code> files into your GitHub repository.
+          </p>
+          <div style="margin-bottom: 0.65rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.2rem;">
+              <label style="font-size: 0.72rem; color: var(--text-muted);">Personal Access Token (PAT)</label>
+              <a href="https://github.com/settings/tokens/new?scopes=repo&description=LeetCode+Sync+Center" target="_blank" style="font-size: 0.72rem; color: var(--accent); text-decoration: none;">Generate Token on GitHub ↗</a>
+            </div>
+            <input type="password" id="profSettingGithubToken" class="search-input" placeholder="Leave blank to keep existing token" style="width: 100%; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <button type="button" class="btn btn-secondary" style="font-size: 0.74rem; padding: 0.3rem 0.6rem;" onclick="testGitHubToken()">Test GitHub PAT</button>
+            <span id="testGithubFeedback" style="font-size: 0.72rem;"></span>
+          </div>
+        </div>
+
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+        <button class="btn btn-secondary" onclick="closeProfileSettingsModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="saveProfileSettings()">Save Profile & Credentials</button>
       </div>
     </div>
   </div>
@@ -4645,6 +4835,9 @@ HTML_TEMPLATE = """
         if (data.success) {
           showToast(`LeetCode synchronized (${data.solved} solved questions)`);
           setTimeout(() => location.reload(), 800);
+        } else if (data.needs_auth) {
+          showToast(data.error || 'LeetCode session cookies required for automated sync', false);
+          openProfileSettingsModal();
         } else {
           showToast('LeetCode sync error: ' + (data.error || 'Failed'), false);
         }
@@ -4727,25 +4920,42 @@ HTML_TEMPLATE = """
       document.getElementById('newProfileModal').classList.remove('active');
     }
 
+    function toggleNewProfAuth() {
+      const sec = document.getElementById('newProfAuthSection');
+      const txt = document.getElementById('newProfAuthToggleText');
+      if (!sec) return;
+      const isHidden = sec.style.display === 'none' || sec.style.display === '';
+      sec.style.display = isHidden ? 'block' : 'none';
+      if (txt) txt.innerHTML = isHidden ? '&#9662; Hide Optional Credentials' : '&#9656; Optional: Add Auto-Sync Credentials Now';
+    }
+
     async function submitNewProfile() {
       const name = document.getElementById('newProfName').value.trim();
       const leetcode = document.getElementById('newProfLeetcode').value.trim();
       const github = document.getElementById('newProfGithub').value.trim();
+      const sess = document.getElementById('newProfLeetcodeSession')?.value.trim() || '';
+      const csrf = document.getElementById('newProfLeetcodeCsrf')?.value.trim() || '';
+      const ghToken = document.getElementById('newProfGithubToken')?.value.trim() || '';
 
       if (!name || !leetcode) {
         showToast('Please enter both your display name and LeetCode handle', false);
         return;
       }
 
+      const payload = {
+        name: name,
+        leetcode_user: leetcode,
+        github_repo: github
+      };
+      if (sess) payload.leetcode_session = sess;
+      if (csrf) payload.leetcode_csrf = csrf;
+      if (ghToken) payload.github_token = ghToken;
+
       try {
         const res = await fetch('/api/profiles/create', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: name,
-            leetcode_user: leetcode,
-            github_repo: github
-          })
+          body: JSON.stringify(payload)
         });
         const data = await res.json();
         if (data.success) {
@@ -4756,6 +4966,181 @@ HTML_TEMPLATE = """
         }
       } catch (err) {
         showToast('Error creating profile: ' + err, false);
+      }
+    }
+
+    // ================= PROFILE SETTINGS & AUTHENTICATION =================
+    function openProfileSettingsModal() {
+      const menu = document.getElementById('profileDropdownMenu');
+      if (menu) menu.classList.remove('active');
+      document.getElementById('profileSettingsModal').classList.add('active');
+      loadProfileSettingsData();
+    }
+
+    function closeProfileSettingsModal(e) {
+      if (e && e.target !== e.currentTarget) return;
+      document.getElementById('profileSettingsModal').classList.remove('active');
+    }
+
+    async function loadProfileSettingsData() {
+      try {
+        const res = await fetch('/api/profile');
+        const data = await res.json();
+        if (data.success && data.profile) {
+          const p = data.profile;
+          const nameInp = document.getElementById('profSettingName');
+          const userInp = document.getElementById('profSettingLeetcode');
+          const repoInp = document.getElementById('profSettingGithub');
+          if (nameInp) nameInp.value = p.name || '';
+          if (userInp) userInp.value = p.leetcode_user || '';
+          if (repoInp) repoInp.value = p.github_repo || '';
+
+          const lcBadge = document.getElementById('profLeetcodeBadge');
+          if (lcBadge) {
+            if (p.has_leetcode) {
+              lcBadge.innerText = 'Connected';
+              lcBadge.className = 'badge badge-solved';
+            } else {
+              lcBadge.innerText = 'Manual Mode';
+              lcBadge.className = 'badge badge-remaining';
+            }
+          }
+
+          const ghBadge = document.getElementById('profGithubBadge');
+          if (ghBadge) {
+            if (p.has_github) {
+              ghBadge.innerText = 'Token Configured';
+              ghBadge.className = 'badge badge-solved';
+            } else {
+              ghBadge.innerText = 'Read-Only';
+              ghBadge.className = 'badge badge-remaining';
+            }
+          }
+
+          const lcFeedback = document.getElementById('testLeetcodeFeedback');
+          if (lcFeedback) {
+            lcFeedback.innerText = p.has_leetcode ? (p.masked_leetcode_session ? 'Active: ' + p.masked_leetcode_session : 'Configured') : 'Not set (Manual toggle mode)';
+            lcFeedback.style.color = p.has_leetcode ? 'var(--success)' : 'var(--text-dim)';
+          }
+          
+          const ghFeedback = document.getElementById('testGithubFeedback');
+          if (ghFeedback) {
+            ghFeedback.innerText = p.has_github ? (p.masked_github_token ? 'Active: ' + p.masked_github_token : 'Configured') : 'Not set (Public read-only)';
+            ghFeedback.style.color = p.has_github ? 'var(--success)' : 'var(--text-dim)';
+          }
+        }
+      } catch (err) {
+        console.error('Error loading profile settings:', err);
+      }
+    }
+
+    async function saveProfileSettings() {
+      const name = document.getElementById('profSettingName')?.value.trim() || '';
+      const leetcode = document.getElementById('profSettingLeetcode')?.value.trim() || '';
+      const github = document.getElementById('profSettingGithub')?.value.trim() || '';
+      const sess = document.getElementById('profSettingLeetcodeSession')?.value.trim() || '';
+      const csrf = document.getElementById('profSettingLeetcodeCsrf')?.value.trim() || '';
+      const ghToken = document.getElementById('profSettingGithubToken')?.value.trim() || '';
+
+      if (!name || !leetcode) {
+        showToast('Display Name and LeetCode Handle are required', false);
+        return;
+      }
+
+      const payload = {
+        name: name,
+        leetcode_user: leetcode,
+        github_repo: github
+      };
+      if (sess) payload.leetcode_session = sess;
+      if (csrf) payload.leetcode_csrf = csrf;
+      if (ghToken) payload.github_token = ghToken;
+
+      try {
+        const res = await fetch('/api/profile/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Profile & credentials updated successfully');
+          closeProfileSettingsModal();
+          setTimeout(() => location.reload(), 400);
+        } else {
+          showToast(data.error || 'Failed to update profile', false);
+        }
+      } catch (err) {
+        showToast('Error updating profile: ' + err, false);
+      }
+    }
+
+    async function testLeetCodeCreds() {
+      const fb = document.getElementById('testLeetcodeFeedback');
+      const sess = document.getElementById('profSettingLeetcodeSession')?.value.trim() || '';
+      const csrf = document.getElementById('profSettingLeetcodeCsrf')?.value.trim() || '';
+      if (fb) {
+        fb.innerText = 'Testing connection...';
+        fb.style.color = 'var(--text-muted)';
+      }
+
+      try {
+        const res = await fetch('/api/profile/test_leetcode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ leetcode_session: sess, leetcode_csrf: csrf })
+        });
+        const data = await res.json();
+        if (fb) {
+          if (data.success) {
+            fb.innerText = 'Connected & Verified';
+            fb.style.color = 'var(--success)';
+            showToast('LeetCode cookies verified successfully!');
+          } else {
+            fb.innerText = data.error || 'Verification failed';
+            fb.style.color = 'var(--danger)';
+            showToast('LeetCode verification failed: ' + (data.error || 'Check cookies'), false);
+          }
+        }
+      } catch (err) {
+        if (fb) {
+          fb.innerText = 'Network error';
+          fb.style.color = 'var(--danger)';
+        }
+      }
+    }
+
+    async function testGitHubToken() {
+      const fb = document.getElementById('testGithubFeedback');
+      const token = document.getElementById('profSettingGithubToken')?.value.trim() || '';
+      if (fb) {
+        fb.innerText = 'Verifying token...';
+        fb.style.color = 'var(--text-muted)';
+      }
+
+      try {
+        const res = await fetch('/api/profile/test_github', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ github_token: token })
+        });
+        const data = await res.json();
+        if (fb) {
+          if (data.success) {
+            fb.innerText = `@${data.username} verified`;
+            fb.style.color = 'var(--success)';
+            showToast(`GitHub token verified: @${data.username}`);
+          } else {
+            fb.innerText = data.error || 'Invalid token';
+            fb.style.color = 'var(--danger)';
+            showToast(data.error || 'Invalid GitHub token', false);
+          }
+        }
+      } catch (err) {
+        if (fb) {
+          fb.innerText = 'Network error';
+          fb.style.color = 'var(--danger)';
+        }
       }
     }
 
@@ -4955,10 +5340,13 @@ HTML_TEMPLATE = """
               ghCell.innerHTML = `<a href="${data.url}" target="_blank" class="badge badge-gh-inrepo" title="View in GitHub">${data.folder} ↗</a>`;
             }
           });
-        } else if (data.needs_token) {
-          showToast('GitHub token required. Opening settings...', false);
-          openAutoSyncModal();
-          document.getElementById('githubTokenInput').focus();
+        } else if (data.needs_token || data.needs_auth) {
+          showToast(data.error || 'GitHub token required. Opening Profile Settings...', false);
+          openProfileSettingsModal();
+          setTimeout(() => {
+            const inp = document.getElementById('profSettingGithubToken');
+            if (inp) inp.focus();
+          }, 350);
         } else {
           showToast(data.error || 'Failed to commit', false);
         }
@@ -5223,7 +5611,8 @@ def index():
         all_solved_gh_missing=all_solved_gh_missing,
         heatmap=get_heatmap_data(),
         sync_settings=load_sync_settings(),
-        has_github_token=bool(os.environ.get('GITHUB_TOKEN'))
+        creds=get_profile_credentials(),
+        has_github_token=bool(get_profile_github_token())
     )
 
 @app.route('/api/profiles', methods=['GET'])
@@ -5248,12 +5637,129 @@ def api_switch_profile():
     resp.set_cookie('active_profile', pid, max_age=30*24*3600, path='/')
     return resp
 
+@app.route('/api/profile', methods=['GET'])
+def api_get_profile():
+    p = get_current_profile()
+    creds = get_profile_credentials(p['id'])
+    return jsonify({
+        'success': True,
+        'profile': {
+            'id': p['id'],
+            'name': p['name'],
+            'leetcode_user': p['leetcode_user'],
+            'github_repo': p.get('github_repo', ''),
+            'has_leetcode': creds['has_leetcode'],
+            'has_github': creds['has_github'],
+            'masked_leetcode_session': (creds['leetcode_session'][:6] + '...' + creds['leetcode_session'][-4:]) if creds['leetcode_session'] else '',
+            'masked_github_token': ('ghp_...' + creds['github_token'][-4:]) if creds['github_token'] else ''
+        }
+    })
+
+@app.route('/api/profile/update', methods=['POST'])
+def api_update_profile():
+    data = request.json or {}
+    profiles, _ = load_profiles()
+    pid = get_current_profile_id()
+    if pid not in profiles:
+        return jsonify({'success': False, 'error': 'Profile not found'}), 404
+    
+    p = profiles[pid]
+    if 'name' in data and data['name'].strip():
+        p['name'] = data['name'].strip()
+    if 'leetcode_user' in data and data['leetcode_user'].strip():
+        p['leetcode_user'] = data['leetcode_user'].strip()
+    if 'github_repo' in data:
+        p['github_repo'] = data['github_repo'].strip()
+
+    if 'leetcode_session' in data and data['leetcode_session'].strip():
+        p['leetcode_session'] = data['leetcode_session'].strip()
+        if pid == 'tamanna':
+            update_env_variable('LEETCODE_SESSION', data['leetcode_session'].strip())
+    if 'leetcode_csrf' in data and data['leetcode_csrf'].strip():
+        p['leetcode_csrf'] = data['leetcode_csrf'].strip()
+        if pid == 'tamanna':
+            update_env_variable('csrftoken', data['leetcode_csrf'].strip())
+    if 'github_token' in data and data['github_token'].strip():
+        p['github_token'] = data['github_token'].strip()
+        if pid == 'tamanna':
+            update_env_variable('GITHUB_TOKEN', data['github_token'].strip())
+
+    save_profiles(profiles, active_id=pid)
+    return jsonify({'success': True, 'profile': p})
+
+@app.route('/api/profile/test_leetcode', methods=['POST'])
+def api_test_leetcode():
+    data = request.json or {}
+    sess = data.get('leetcode_session', '').strip()
+    csrf = data.get('leetcode_csrf', '').strip()
+    if not sess or not csrf:
+        creds = get_profile_credentials()
+        sess = sess or creds['leetcode_session']
+        csrf = csrf or creds['leetcode_csrf']
+
+    if not sess or not csrf:
+        return jsonify({'success': False, 'error': 'Both LEETCODE_SESSION and csrftoken are required'}), 400
+
+    try:
+        cookies = {'LEETCODE_SESSION': sess, 'csrftoken': csrf}
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+            'Referer': 'https://leetcode.com/submissions/',
+            'x-csrftoken': csrf
+        }
+        if checker.USE_CURL_CFFI:
+            resp = checker.requests.get('https://leetcode.com/api/submissions/?offset=0&limit=1', cookies=cookies, headers=headers, impersonate='chrome120', timeout=15)
+        else:
+            import requests
+            resp = requests.get('https://leetcode.com/api/submissions/?offset=0&limit=1', cookies=cookies, headers=headers, timeout=15)
+
+        if resp.status_code == 200 and 'submissions_dump' in resp.json():
+            return jsonify({'success': True, 'message': 'LeetCode cookies verified successfully! Auto-sync is ready.'})
+        else:
+            return jsonify({'success': False, 'error': f'LeetCode returned HTTP {resp.status_code}. Session cookies may be invalid or expired.'}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'error': f'Connection test failed: {str(e)}'}), 500
+
+@app.route('/api/profile/test_github', methods=['POST'])
+def api_test_github():
+    data = request.json or {}
+    token = data.get('github_token', '').strip()
+    if not token:
+        creds = get_profile_credentials()
+        token = creds['github_token']
+
+    if not token:
+        return jsonify({'success': False, 'error': 'GitHub Personal Access Token is required'}), 400
+
+    try:
+        import requests
+        headers = {'Authorization': f'token {token}', 'Accept': 'application/vnd.github.v3+json'}
+        resp = requests.get('https://api.github.com/user', headers=headers, timeout=10)
+        if resp.status_code == 200:
+            user_data = resp.json()
+            scopes = resp.headers.get('X-OAuth-Scopes', '')
+            has_repo = 'repo' in scopes or 'public_repo' in scopes
+            return jsonify({
+                'success': True,
+                'username': user_data.get('login'),
+                'scopes': scopes,
+                'has_repo_scope': has_repo,
+                'message': f"Connected to GitHub as @{user_data.get('login')}. Ready to auto-commit solutions!"
+            })
+        else:
+            return jsonify({'success': False, 'error': f'GitHub authentication failed (HTTP {resp.status_code}). Please verify your token.'}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'error': f'Connection test error: {str(e)}'}), 500
+
 @app.route('/api/profiles/create', methods=['POST'])
 def api_create_profile():
     data = request.json or {}
     name = data.get('name', '').strip()
     leetcode_user = data.get('leetcode_user', '').strip()
     github_repo = data.get('github_repo', '').strip()
+    leetcode_session = data.get('leetcode_session', '').strip()
+    leetcode_csrf = data.get('leetcode_csrf', '').strip()
+    github_token = data.get('github_token', '').strip()
 
     if not name or not leetcode_user:
         return jsonify({'success': False, 'error': 'Name and LeetCode username are required'}), 400
@@ -5267,6 +5773,9 @@ def api_create_profile():
         'leetcode_user': leetcode_user,
         'github_repo': github_repo or f"{leetcode_user}/Programming-Abstractions",
         'is_default': False,
+        'leetcode_session': leetcode_session,
+        'leetcode_csrf': leetcode_csrf,
+        'github_token': github_token,
         'created_at': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     }
     save_profiles(profiles, active_id=pid)
@@ -5380,9 +5889,13 @@ def api_classwork_add():
 
     slugs, titles, _ = load_cached_submissions()
     if not slugs:
-        session_cookie, csrf = checker.get_session_and_csrf()
-        slugs, titles, total = checker.fetch_submissions(session_cookie, csrf)
-        save_cached_submissions(slugs, titles, total)
+        creds = get_profile_credentials()
+        if creds['has_leetcode']:
+            try:
+                slugs, titles, total = checker.fetch_submissions(creds['leetcode_session'], creds['leetcode_csrf'])
+                save_cached_submissions(slugs, titles, total)
+            except Exception:
+                pass
 
     is_solved = (details['slug'] in slugs) or (details['title'].lower() in titles)
     status = 'Already solved' if is_solved else 'Remaining'
@@ -5601,9 +6114,13 @@ def api_upload():
 
         slugs, titles, _ = load_cached_submissions()
         if not slugs:
-            session_cookie, csrf = checker.get_session_and_csrf()
-            slugs, titles, total = checker.fetch_submissions(session_cookie, csrf)
-            save_cached_submissions(slugs, titles, total)
+            creds = get_profile_credentials()
+            if creds['has_leetcode']:
+                try:
+                    slugs, titles, total = checker.fetch_submissions(creds['leetcode_session'], creds['leetcode_csrf'])
+                    save_cached_submissions(slugs, titles, total)
+                except Exception:
+                    pass
 
         existing_problems = load_store()
         existing_slugs = {checker.slug_from_url(p.get('link', '')) for p in existing_problems if checker.slug_from_url(p.get('link', ''))}
@@ -5646,8 +6163,16 @@ def api_upload():
 
 @app.route('/api/resync', methods=['POST'])
 def api_resync():
+    creds = get_profile_credentials()
+    if not creds['has_leetcode']:
+        return jsonify({
+            'success': False,
+            'needs_auth': True,
+            'auth_type': 'leetcode',
+            'error': 'LeetCode session cookies not configured for this profile. You can add your cookies in Profile Settings for automated sync, or mark questions as solved manually with 1 click.'
+        }), 400
     try:
-        session_cookie, csrf = checker.get_session_and_csrf()
+        session_cookie, csrf = creds['leetcode_session'], creds['leetcode_csrf']
         slugs, titles, total = checker.fetch_submissions(session_cookie, csrf)
         save_cached_submissions(slugs, titles, total)
 
@@ -5724,21 +6249,25 @@ def api_github_commit_problem():
     topic = data.get('topic', 'DSA')
     difficulty = data.get('difficulty', 'Medium')
 
-    token = os.environ.get('GITHUB_TOKEN', '').strip()
+    creds = get_profile_credentials()
+    token = creds['github_token']
     if not token:
         return jsonify({
             'success': False,
             'needs_token': True,
-            'error': 'GitHub Personal Access Token is required. Please set your token in the Auto-Sync modal.'
+            'needs_auth': True,
+            'auth_type': 'github',
+            'error': 'GitHub Personal Access Token is required to push solution files into your repository. Please add your PAT in Profile Settings.'
         }), 400
 
-    succ, msg = commit_problem_to_github(slug, title, topic, difficulty, token)
+    repo = get_profile_github_repo()
+    succ, msg = commit_problem_to_github(slug, title, topic, difficulty, token, repo)
     if succ:
         all_cache = load_all_problems_cache()
         slug_to_id = {v['slug']: int(v['id']) for v in all_cache.values() if 'slug' in v and 'id' in v}
         num = slug_to_id.get(slug, 0)
         folder = f"{num:04d}-{slug}" if num else slug
-        folder_url = f"https://github.com/{GITHUB_REPO}/tree/main/{folder}"
+        folder_url = f"https://github.com/{repo}/tree/main/{folder}"
         return jsonify({'success': True, 'message': msg, 'folder': folder, 'url': folder_url})
     else:
         return jsonify({'success': False, 'error': msg}), 500
