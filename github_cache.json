@@ -1,0 +1,427 @@
+{
+  "two-sum": {
+    "number": 1,
+    "folder": "0001-two-sum",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0001-two-sum"
+  },
+  "longest-substring-without-repeating-characters": {
+    "number": 3,
+    "folder": "0003-longest-substring-without-repeating-characters",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0003-longest-substring-without-repeating-characters"
+  },
+  "longest-palindromic-substring": {
+    "number": 5,
+    "folder": "0005-longest-palindromic-substring",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0005-longest-palindromic-substring"
+  },
+  "string-to-integer-atoi": {
+    "number": 8,
+    "folder": "0008-string-to-integer-atoi",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0008-string-to-integer-atoi"
+  },
+  "container-with-most-water": {
+    "number": 11,
+    "folder": "0011-container-with-most-water",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0011-container-with-most-water"
+  },
+  "3sum": {
+    "number": 15,
+    "folder": "0015-3sum",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0015-3sum"
+  },
+  "letter-combinations-of-a-phone-number": {
+    "number": 17,
+    "folder": "0017-letter-combinations-of-a-phone-number",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0017-letter-combinations-of-a-phone-number"
+  },
+  "remove-nth-node-from-end-of-list": {
+    "number": 19,
+    "folder": "0019-remove-nth-node-from-end-of-list",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0019-remove-nth-node-from-end-of-list"
+  },
+  "valid-parentheses": {
+    "number": 20,
+    "folder": "0020-valid-parentheses",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0020-valid-parentheses"
+  },
+  "merge-two-sorted-lists": {
+    "number": 21,
+    "folder": "0021-merge-two-sorted-lists",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0021-merge-two-sorted-lists"
+  },
+  "merge-k-sorted-lists": {
+    "number": 23,
+    "folder": "0023-merge-k-sorted-lists",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0023-merge-k-sorted-lists"
+  },
+  "sudoku-solver": {
+    "number": 37,
+    "folder": "0037-sudoku-solver",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0037-sudoku-solver"
+  },
+  "permutations": {
+    "number": 46,
+    "folder": "0046-permutations",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0046-permutations"
+  },
+  "rotate-image": {
+    "number": 48,
+    "folder": "0048-rotate-image",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0048-rotate-image"
+  },
+  "n-queens": {
+    "number": 51,
+    "folder": "0051-n-queens",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0051-n-queens"
+  },
+  "maximum-subarray": {
+    "number": 53,
+    "folder": "0053-maximum-subarray",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0053-maximum-subarray"
+  },
+  "spiral-matrix": {
+    "number": 54,
+    "folder": "0054-spiral-matrix",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0054-spiral-matrix"
+  },
+  "merge-intervals": {
+    "number": 56,
+    "folder": "0056-merge-intervals",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0056-merge-intervals"
+  },
+  "insert-interval": {
+    "number": 57,
+    "folder": "0057-insert-interval",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0057-insert-interval"
+  },
+  "simplify-path": {
+    "number": 71,
+    "folder": "0071-simplify-path",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0071-simplify-path"
+  },
+  "set-matrix-zeroes": {
+    "number": 73,
+    "folder": "0073-set-matrix-zeroes",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0073-set-matrix-zeroes"
+  },
+  "largest-rectangle-in-histogram": {
+    "number": 84,
+    "folder": "0084-largest-rectangle-in-histogram",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0084-largest-rectangle-in-histogram"
+  },
+  "binary-tree-inorder-traversal": {
+    "number": 94,
+    "folder": "0094-binary-tree-inorder-traversal",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0094-binary-tree-inorder-traversal"
+  },
+  "validate-binary-search-tree": {
+    "number": 98,
+    "folder": "0098-validate-binary-search-tree",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0098-validate-binary-search-tree"
+  },
+  "binary-tree-level-order-traversal": {
+    "number": 102,
+    "folder": "0102-binary-tree-level-order-traversal",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0102-binary-tree-level-order-traversal"
+  },
+  "maximum-depth-of-binary-tree": {
+    "number": 104,
+    "folder": "0104-maximum-depth-of-binary-tree",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0104-maximum-depth-of-binary-tree"
+  },
+  "construct-binary-tree-from-preorder-and-inorder-traversal": {
+    "number": 105,
+    "folder": "0105-construct-binary-tree-from-preorder-and-inorder-traversal",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0105-construct-binary-tree-from-preorder-and-inorder-traversal"
+  },
+  "best-time-to-buy-and-sell-stock": {
+    "number": 121,
+    "folder": "0121-best-time-to-buy-and-sell-stock",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0121-best-time-to-buy-and-sell-stock"
+  },
+  "valid-palindrome": {
+    "number": 125,
+    "folder": "0125-valid-palindrome",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0125-valid-palindrome"
+  },
+  "surrounded-regions": {
+    "number": 130,
+    "folder": "0130-surrounded-regions",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0130-surrounded-regions"
+  },
+  "copy-list-with-random-pointer": {
+    "number": 138,
+    "folder": "0138-copy-list-with-random-pointer",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0138-copy-list-with-random-pointer"
+  },
+  "binary-tree-preorder-traversal": {
+    "number": 144,
+    "folder": "0144-binary-tree-preorder-traversal",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0144-binary-tree-preorder-traversal"
+  },
+  "binary-tree-postorder-traversal": {
+    "number": 145,
+    "folder": "0145-binary-tree-postorder-traversal",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0145-binary-tree-postorder-traversal"
+  },
+  "evaluate-reverse-polish-notation": {
+    "number": 150,
+    "folder": "0150-evaluate-reverse-polish-notation",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0150-evaluate-reverse-polish-notation"
+  },
+  "maximum-product-subarray": {
+    "number": 152,
+    "folder": "0152-maximum-product-subarray",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0152-maximum-product-subarray"
+  },
+  "min-stack": {
+    "number": 155,
+    "folder": "0155-min-stack",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0155-min-stack"
+  },
+  "binary-tree-right-side-view": {
+    "number": 199,
+    "folder": "0199-binary-tree-right-side-view",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0199-binary-tree-right-side-view"
+  },
+  "number-of-islands": {
+    "number": 200,
+    "folder": "0200-number-of-islands",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0200-number-of-islands"
+  },
+  "happy-number": {
+    "number": 202,
+    "folder": "0202-happy-number",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0202-happy-number"
+  },
+  "reverse-linked-list": {
+    "number": 206,
+    "folder": "0206-reverse-linked-list",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0206-reverse-linked-list"
+  },
+  "kth-largest-element-in-an-array": {
+    "number": 215,
+    "folder": "0215-kth-largest-element-in-an-array",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0215-kth-largest-element-in-an-array"
+  },
+  "contains-duplicate": {
+    "number": 217,
+    "folder": "0217-contains-duplicate",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0217-contains-duplicate"
+  },
+  "contains-duplicate-ii": {
+    "number": 219,
+    "folder": "0219-contains-duplicate-ii",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0219-contains-duplicate-ii"
+  },
+  "implement-stack-using-queues": {
+    "number": 225,
+    "folder": "0225-implement-stack-using-queues",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0225-implement-stack-using-queues"
+  },
+  "invert-binary-tree": {
+    "number": 226,
+    "folder": "0226-invert-binary-tree",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0226-invert-binary-tree"
+  },
+  "implement-queue-using-stacks": {
+    "number": 232,
+    "folder": "0232-implement-queue-using-stacks",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0232-implement-queue-using-stacks"
+  },
+  "lowest-common-ancestor-of-a-binary-search-tree": {
+    "number": 235,
+    "folder": "0235-lowest-common-ancestor-of-a-binary-search-tree",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0235-lowest-common-ancestor-of-a-binary-search-tree"
+  },
+  "valid-anagram": {
+    "number": 242,
+    "folder": "0242-valid-anagram",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0242-valid-anagram"
+  },
+  "find-median-from-data-stream": {
+    "number": 295,
+    "folder": "0295-find-median-from-data-stream",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0295-find-median-from-data-stream"
+  },
+  "top-k-frequent-elements": {
+    "number": 347,
+    "folder": "0347-top-k-frequent-elements",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0347-top-k-frequent-elements"
+  },
+  "intersection-of-two-arrays": {
+    "number": 349,
+    "folder": "0349-intersection-of-two-arrays",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0349-intersection-of-two-arrays"
+  },
+  "kth-smallest-element-in-a-sorted-matrix": {
+    "number": 378,
+    "folder": "0378-kth-smallest-element-in-a-sorted-matrix",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0378-kth-smallest-element-in-a-sorted-matrix"
+  },
+  "first-unique-character-in-a-string": {
+    "number": 387,
+    "folder": "0387-first-unique-character-in-a-string",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0387-first-unique-character-in-a-string"
+  },
+  "decode-string": {
+    "number": 394,
+    "folder": "0394-decode-string",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0394-decode-string"
+  },
+  "longest-repeating-character-replacement": {
+    "number": 424,
+    "folder": "0424-longest-repeating-character-replacement",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0424-longest-repeating-character-replacement"
+  },
+  "find-all-anagrams-in-a-string": {
+    "number": 438,
+    "folder": "0438-find-all-anagrams-in-a-string",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0438-find-all-anagrams-in-a-string"
+  },
+  "4sum-ii": {
+    "number": 454,
+    "folder": "0454-4sum-ii",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0454-4sum-ii"
+  },
+  "ipo": {
+    "number": 502,
+    "folder": "0502-ipo",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0502-ipo"
+  },
+  "fibonacci-number": {
+    "number": 509,
+    "folder": "0509-fibonacci-number",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0509-fibonacci-number"
+  },
+  "diameter-of-binary-tree": {
+    "number": 543,
+    "folder": "0543-diameter-of-binary-tree",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0543-diameter-of-binary-tree"
+  },
+  "subarray-sum-equals-k": {
+    "number": 560,
+    "folder": "0560-subarray-sum-equals-k",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0560-subarray-sum-equals-k"
+  },
+  "task-scheduler": {
+    "number": 621,
+    "folder": "0621-task-scheduler",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0621-task-scheduler"
+  },
+  "design-circular-queue": {
+    "number": 622,
+    "folder": "0622-design-circular-queue",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0622-design-circular-queue"
+  },
+  "dota2-senate": {
+    "number": 649,
+    "folder": "0649-dota2-senate",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0649-dota2-senate"
+  },
+  "valid-parenthesis-string": {
+    "number": 678,
+    "folder": "0678-valid-parenthesis-string",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0678-valid-parenthesis-string"
+  },
+  "max-area-of-island": {
+    "number": 695,
+    "folder": "0695-max-area-of-island",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0695-max-area-of-island"
+  },
+  "design-hashset": {
+    "number": 705,
+    "folder": "0705-design-hashset",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0705-design-hashset"
+  },
+  "daily-temperatures": {
+    "number": 739,
+    "folder": "0739-daily-temperatures",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0739-daily-temperatures"
+  },
+  "subdomain-visit-count": {
+    "number": 811,
+    "folder": "0811-subdomain-visit-count",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0811-subdomain-visit-count"
+  },
+  "keys-and-rooms": {
+    "number": 841,
+    "folder": "0841-keys-and-rooms",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0841-keys-and-rooms"
+  },
+  "k-closest-points-to-origin": {
+    "number": 973,
+    "folder": "0973-k-closest-points-to-origin",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0973-k-closest-points-to-origin"
+  },
+  "last-stone-weight": {
+    "number": 1046,
+    "folder": "1046-last-stone-weight",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/1046-last-stone-weight"
+  },
+  "find-the-winner-of-the-circular-game": {
+    "number": 1823,
+    "folder": "1823-find-the-winner-of-the-circular-game",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/1823-find-the-winner-of-the-circular-game"
+  },
+  "find-if-path-exists-in-graph": {
+    "number": 1971,
+    "folder": "1971-find-if-path-exists-in-graph",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/1971-find-if-path-exists-in-graph"
+  },
+  "product-of-array-except-self": {
+    "number": 238,
+    "folder": "0238-product-of-array-except-self",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0238-product-of-array-except-self"
+  },
+  "reorder-list": {
+    "number": 143,
+    "folder": "0143-reorder-list",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0143-reorder-list"
+  },
+  "lfu-cache": {
+    "number": 460,
+    "folder": "0460-lfu-cache",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0460-lfu-cache"
+  },
+  "powx-n": {
+    "number": 50,
+    "folder": "0050-powx-n",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0050-powx-n"
+  },
+  "linked-list-cycle": {
+    "number": 141,
+    "folder": "0141-linked-list-cycle",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0141-linked-list-cycle"
+  },
+  "generate-parentheses": {
+    "number": 22,
+    "folder": "0022-generate-parentheses",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0022-generate-parentheses"
+  },
+  "subsets": {
+    "number": 78,
+    "folder": "0078-subsets",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0078-subsets"
+  },
+  "add-two-numbers": {
+    "number": 2,
+    "folder": "0002-add-two-numbers",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0002-add-two-numbers"
+  },
+  "word-search": {
+    "number": 79,
+    "folder": "0079-word-search",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0079-word-search"
+  },
+  "palindrome-partitioning": {
+    "number": 131,
+    "folder": "0131-palindrome-partitioning",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0131-palindrome-partitioning"
+  },
+  "linked-list-cycle-ii": {
+    "number": 142,
+    "folder": "0142-linked-list-cycle-ii",
+    "url": "https://github.com/Tamannamangla/Programming-Abstractions/tree/main/0142-linked-list-cycle-ii"
+  }
+}

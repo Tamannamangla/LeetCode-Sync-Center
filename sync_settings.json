@@ -1,0 +1,23 @@
+{
+  "auto_sync_enabled": true,
+  "auto_commit_enabled": true,
+  "schedule": "Every midnight (00:00)",
+  "webhook_key": "sync_auto_prod_key",
+  "last_sync_time": "2026-11-29 07:48:53",
+  "last_sync_status": "Success",
+  "last_sync_message": "Synced 195 submissions from LeetCode. GitHub refreshed (74 folders in repo). Auto-committed 7 missing problem(s) to repo.",
+  "history": [
+    {
+      "timestamp": "2026-11-29 07:48:09",
+      "source": "Manual Web Trigger",
+      "status": "Success",
+      "details": "Synced 195 submissions from LeetCode. GitHub refreshed (74 folders in repo). Auto-committed 7 missing problem(s) to repo."
+    },
+    {
+      "timestamp": "2026-11-29 05:20:35",
+      "source": "Webhook Trigger",
+      "status": "Success",
+      "details": "Synced 192 submissions from LeetCode. GitHub refreshed (74 folders in repo)."
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+# Environment and Secrets
+.env
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+env/
+.venv/
+
+# Uploads and temporary
+uploads/*
+!uploads/.gitkeep
+.DS_Store

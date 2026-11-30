@@ -1,0 +1,662 @@
+{
+  "first-unique-character-in-a-string": {
+    "difficulty": "Easy",
+    "topic": "LinkedHashMap"
+  },
+  "letter-combinations-of-a-phone-number": {
+    "difficulty": "Medium",
+    "topic": "Recursion"
+  },
+  "generate-parentheses": {
+    "difficulty": "Medium",
+    "topic": "Recursion"
+  },
+  "construct-binary-tree-from-preorder-and-inorder-traversal": {
+    "difficulty": "Medium",
+    "topic": "Trees"
+  },
+  "binary-tree-right-side-view": {
+    "difficulty": "Medium",
+    "topic": "Trees"
+  },
+  "lowest-common-ancestor-of-a-binary-search-tree": {
+    "difficulty": "Medium",
+    "topic": "Trees"
+  },
+  "valid-parenthesis-string": {
+    "difficulty": "Medium",
+    "topic": "Strings"
+  },
+  "fibonacci-number": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math",
+      "Dynamic Programming",
+      "Recursion",
+      "Memoization"
+    ]
+  },
+  "invert-binary-tree": {
+    "difficulty": "Easy",
+    "topic": "Trees"
+  },
+  "validate-binary-search-tree": {
+    "difficulty": "Medium",
+    "topic": "Trees"
+  },
+  "diameter-of-binary-tree": {
+    "difficulty": "Easy",
+    "topic": "Trees"
+  },
+  "maximum-depth-of-binary-tree": {
+    "difficulty": "Easy",
+    "topic": "Trees"
+  },
+  "find-median-from-data-stream": {
+    "difficulty": "Hard",
+    "topic": "Priority Queue / Heap"
+  },
+  "k-closest-points-to-origin": {
+    "difficulty": "Medium",
+    "topic": "Priority Queue / Heap"
+  },
+  "task-scheduler": {
+    "difficulty": "Medium",
+    "topic": "Priority Queue / Heap"
+  },
+  "kth-largest-element-in-an-array": {
+    "difficulty": "Medium",
+    "topic": "Priority Queue / Heap"
+  },
+  "largest-rectangle-in-histogram": {
+    "difficulty": "Hard",
+    "topic": "Stack"
+  },
+  "evaluate-reverse-polish-notation": {
+    "difficulty": "Medium",
+    "topic": "Stack"
+  },
+  "daily-temperatures": {
+    "difficulty": "Medium",
+    "topic": "Stack"
+  },
+  "min-stack": {
+    "difficulty": "Medium",
+    "topic": "Stack"
+  },
+  "valid-parentheses": {
+    "difficulty": "Easy",
+    "topic": "Stack"
+  },
+  "copy-list-with-random-pointer": {
+    "difficulty": "Medium",
+    "topic": "Linked List"
+  },
+  "remove-nth-node-from-end-of-list": {
+    "difficulty": "Medium",
+    "topic": "Linked List"
+  },
+  "merge-two-sorted-lists": {
+    "difficulty": "Easy",
+    "topic": "Linked List"
+  },
+  "reverse-linked-list": {
+    "difficulty": "Easy",
+    "topic": "Linked List"
+  },
+  "insert-interval": {
+    "difficulty": "Medium",
+    "topic": "ArrayList"
+  },
+  "merge-intervals": {
+    "difficulty": "Medium",
+    "topic": "ArrayList"
+  },
+  "set-matrix-zeroes": {
+    "difficulty": "Medium",
+    "topic": "ArrayList"
+  },
+  "rotate-image": {
+    "difficulty": "Medium",
+    "topic": "ArrayList"
+  },
+  "spiral-matrix": {
+    "difficulty": "Medium",
+    "topic": "ArrayList"
+  },
+  "longest-repeating-character-replacement": {
+    "difficulty": "Medium",
+    "topic": "Strings"
+  },
+  "find-all-anagrams-in-a-string": {
+    "difficulty": "Medium",
+    "topic": "Strings"
+  },
+  "string-to-integer-atoi": {
+    "difficulty": "Medium",
+    "topic": "Strings"
+  },
+  "longest-palindromic-substring": {
+    "difficulty": "Medium",
+    "topic": "Strings"
+  },
+  "longest-substring-without-repeating-characters": {
+    "difficulty": "Medium",
+    "topic": "Strings"
+  },
+  "valid-palindrome": {
+    "difficulty": "Easy",
+    "topic": "Strings"
+  },
+  "valid-anagram": {
+    "difficulty": "Easy",
+    "topic": "Strings"
+  },
+  "subarray-sum-equals-k": {
+    "difficulty": "Medium",
+    "topic": "Arrays"
+  },
+  "container-with-most-water": {
+    "difficulty": "Medium",
+    "topic": "Arrays"
+  },
+  "3sum": {
+    "difficulty": "Medium",
+    "topic": "Arrays"
+  },
+  "maximum-product-subarray": {
+    "difficulty": "Medium",
+    "topic": "Arrays"
+  },
+  "maximum-subarray": {
+    "difficulty": "Medium",
+    "topic": "Arrays"
+  },
+  "best-time-to-buy-and-sell-stock": {
+    "difficulty": "Easy",
+    "topic": "Arrays"
+  },
+  "kth-smallest-element-in-a-sorted-matrix": {
+    "difficulty": "Medium",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Binary Search",
+      "Sorting",
+      "Heap (Priority Queue)",
+      "Matrix"
+    ]
+  },
+  "merge-k-sorted-lists": {
+    "difficulty": "Hard",
+    "topic": "Priority Queue / Heap"
+  },
+  "ipo": {
+    "difficulty": "Hard",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Greedy",
+      "Sorting",
+      "Heap (Priority Queue)"
+    ]
+  },
+  "find-if-path-exists-in-graph": {
+    "difficulty": "Easy",
+    "topic": "Depth-First Search",
+    "all_topics": [
+      "Depth-First Search",
+      "Breadth-First Search",
+      "Union-Find",
+      "Graph Theory"
+    ]
+  },
+  "keys-and-rooms": {
+    "difficulty": "Medium",
+    "topic": "Depth-First Search",
+    "all_topics": [
+      "Depth-First Search",
+      "Breadth-First Search",
+      "Graph Theory"
+    ]
+  },
+  "surrounded-regions": {
+    "difficulty": "Medium",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Depth-First Search",
+      "Breadth-First Search",
+      "Union-Find",
+      "Matrix"
+    ]
+  },
+  "max-area-of-island": {
+    "difficulty": "Medium",
+    "topic": "DFS"
+  },
+  "number-of-islands": {
+    "difficulty": "Medium",
+    "topic": "DFS"
+  },
+  "4sum-ii": {
+    "difficulty": "Medium",
+    "topic": "HashMap"
+  },
+  "subdomain-visit-count": {
+    "difficulty": "Medium",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Hash Table",
+      "String",
+      "Counting"
+    ]
+  },
+  "binary-tree-postorder-traversal": {
+    "difficulty": "Easy",
+    "topic": "Stack",
+    "all_topics": [
+      "Stack",
+      "Tree",
+      "Depth-First Search",
+      "Binary Tree"
+    ]
+  },
+  "binary-tree-inorder-traversal": {
+    "difficulty": "Easy",
+    "topic": "Stack",
+    "all_topics": [
+      "Stack",
+      "Tree",
+      "Depth-First Search",
+      "Binary Tree"
+    ]
+  },
+  "binary-tree-preorder-traversal": {
+    "difficulty": "Easy",
+    "topic": "Stack",
+    "all_topics": [
+      "Stack",
+      "Tree",
+      "Depth-First Search",
+      "Binary Tree"
+    ]
+  },
+  "contains-duplicate": {
+    "difficulty": "Easy",
+    "topic": "Arrays"
+  },
+  "implement-queue-using-stacks": {
+    "difficulty": "Easy",
+    "topic": "Stack",
+    "all_topics": [
+      "Stack",
+      "Design",
+      "Queue"
+    ]
+  },
+  "implement-stack-using-queues": {
+    "difficulty": "Easy",
+    "topic": "Stack",
+    "all_topics": [
+      "Stack",
+      "Design",
+      "Queue"
+    ]
+  },
+  "find-the-winner-of-the-circular-game": {
+    "difficulty": "Medium",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Math",
+      "Recursion",
+      "Queue",
+      "Simulation"
+    ]
+  },
+  "dota2-senate": {
+    "difficulty": "Medium",
+    "topic": "String",
+    "all_topics": [
+      "String",
+      "Greedy",
+      "Queue"
+    ]
+  },
+  "design-circular-queue": {
+    "difficulty": "Medium",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Linked List",
+      "Design",
+      "Queue"
+    ]
+  },
+  "last-stone-weight": {
+    "difficulty": "Easy",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Heap (Priority Queue)"
+    ]
+  },
+  "top-k-frequent-elements": {
+    "difficulty": "Medium",
+    "topic": "HashMap"
+  },
+  "two-sum": {
+    "difficulty": "Easy",
+    "topic": "HashMap"
+  },
+  "decode-string": {
+    "difficulty": "Medium",
+    "topic": "Strings"
+  },
+  "simplify-path": {
+    "difficulty": "Medium",
+    "topic": "String",
+    "all_topics": [
+      "String",
+      "Stack"
+    ]
+  },
+  "permutations": {
+    "difficulty": "Medium",
+    "topic": "Backtracking"
+  },
+  "linked-list-cycle": {
+    "difficulty": "Easy",
+    "topic": "Linked List"
+  },
+  "linked-list-cycle-ii": {
+    "difficulty": "Medium",
+    "topic": "Hash Table",
+    "all_topics": [
+      "Hash Table",
+      "Linked List",
+      "Two Pointers",
+      "Floyd's Cycle Finding Algorithm"
+    ]
+  },
+  "reorder-list": {
+    "difficulty": "Medium",
+    "topic": "Linked List"
+  },
+  "rotate-list": {
+    "difficulty": "Medium",
+    "topic": "Linked List",
+    "all_topics": [
+      "Linked List",
+      "Two Pointers"
+    ]
+  },
+  "swap-nodes-in-pairs": {
+    "difficulty": "Medium",
+    "topic": "Linked List",
+    "all_topics": [
+      "Linked List",
+      "Recursion"
+    ]
+  },
+  "palindrome-number": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math"
+    ]
+  },
+  "preimage-size-of-factorial-zeroes-function": {
+    "difficulty": "Hard",
+    "topic": "Math",
+    "all_topics": [
+      "Math",
+      "Binary Search"
+    ]
+  },
+  "big-countries": {
+    "difficulty": "Easy",
+    "topic": "Database",
+    "all_topics": [
+      "Database"
+    ]
+  },
+  "add-to-array-form-of-integer": {
+    "difficulty": "Easy",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Math"
+    ]
+  },
+  "kids-with-the-greatest-number-of-candies": {
+    "difficulty": "Easy",
+    "topic": "Array",
+    "all_topics": [
+      "Array"
+    ]
+  },
+  "find-all-duplicates-in-an-array": {
+    "difficulty": "Medium",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Hash Table",
+      "Sorting"
+    ]
+  },
+  "find-all-numbers-disappeared-in-an-array": {
+    "difficulty": "Easy",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Hash Table"
+    ]
+  },
+  "xor-operation-in-an-array": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math",
+      "Bit Manipulation"
+    ]
+  },
+  "minimum-sum-of-four-digit-number-after-splitting-digits": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math",
+      "Greedy",
+      "Sorting"
+    ]
+  },
+  "number-of-steps-to-reduce-a-number-to-zero": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math",
+      "Bit Manipulation"
+    ]
+  },
+  "subtract-the-product-and-sum-of-digits-of-an-integer": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math"
+    ]
+  },
+  "number-of-common-factors": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math",
+      "Enumeration",
+      "Number Theory",
+      "Euclidean Algorithm",
+      "Greatest Common Divisor"
+    ]
+  },
+  "concatenation-of-array": {
+    "difficulty": "Easy",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Simulation"
+    ]
+  },
+  "root-equals-sum-of-children": {
+    "difficulty": "Easy",
+    "topic": "Tree",
+    "all_topics": [
+      "Tree",
+      "Binary Tree"
+    ]
+  },
+  "smallest-even-multiple": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math",
+      "Number Theory"
+    ]
+  },
+  "convert-the-temperature": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math"
+    ]
+  },
+  "add-two-integers": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math"
+    ]
+  },
+  "product-sales-analysis-i": {
+    "difficulty": "Easy",
+    "topic": "Database",
+    "all_topics": [
+      "Database"
+    ]
+  },
+  "combine-two-tables": {
+    "difficulty": "Easy",
+    "topic": "Database",
+    "all_topics": [
+      "Database"
+    ]
+  },
+  "duplicate-emails": {
+    "difficulty": "Easy",
+    "topic": "Database",
+    "all_topics": [
+      "Database"
+    ]
+  },
+  "product-of-array-except-self": {
+    "difficulty": "Medium",
+    "topic": "Arrays"
+  },
+  "middle-of-the-linked-list": {
+    "difficulty": "Easy",
+    "topic": "Linked List",
+    "all_topics": [
+      "Linked List",
+      "Two Pointers"
+    ]
+  },
+  "design-linked-list": {
+    "difficulty": "Medium",
+    "topic": "Linked List",
+    "all_topics": [
+      "Linked List",
+      "Design"
+    ]
+  },
+  "find-minimum-in-rotated-sorted-array": {
+    "difficulty": "Medium",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Binary Search"
+    ]
+  },
+  "first-bad-version": {
+    "difficulty": "Easy",
+    "topic": "Binary Search",
+    "all_topics": [
+      "Binary Search",
+      "Interactive"
+    ]
+  },
+  "binary-search": {
+    "difficulty": "Easy",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Binary Search"
+    ]
+  },
+  "sqrtx": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math",
+      "Binary Search",
+      "Newton's Method"
+    ]
+  },
+  "search-in-rotated-sorted-array": {
+    "difficulty": "Medium",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Binary Search"
+    ]
+  },
+  "peak-index-in-a-mountain-array": {
+    "difficulty": "Medium",
+    "topic": "Array",
+    "all_topics": [
+      "Array",
+      "Binary Search",
+      "Ternary Search"
+    ]
+  },
+  "power-of-two": {
+    "difficulty": "Easy",
+    "topic": "Math",
+    "all_topics": [
+      "Math",
+      "Bit Manipulation",
+      "Recursion"
+    ]
+  },
+  "complement-of-base-10-integer": {
+    "difficulty": "Easy",
+    "topic": "Bit Manipulation",
+    "all_topics": [
+      "Bit Manipulation"
+    ]
+  },
+  "reverse-integer": {
+    "difficulty": "Medium",
+    "topic": "Math",
+    "all_topics": [
+      "Math"
+    ]
+  },
+  "number-of-1-bits": {
+    "difficulty": "Easy",
+    "topic": "Divide and Conquer",
+    "all_topics": [
+      "Divide and Conquer",
+      "Bit Manipulation"
+    ]
+  }
+}
