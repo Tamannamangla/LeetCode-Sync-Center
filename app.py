@@ -984,8 +984,10 @@ HTML_TEMPLATE = """
       --bg: #090a0f;
       --surface: #0e1017;
       --card: #12151f;
+      --card-bg: #12151f;
       --card-sub: #171b26;
       --card-hover: #1c2130;
+      --bg-hover: #1c2130;
       --border: rgba(255, 255, 255, 0.08);
       --border-subtle: rgba(255, 255, 255, 0.04);
       --text: #f3f4f6;
@@ -994,6 +996,8 @@ HTML_TEMPLATE = """
       --primary: #38bdf8;
       --primary-hover: #0284c7;
       --primary-subtle: rgba(56, 189, 248, 0.1);
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
       --success: #34d399;
       --success-subtle: rgba(52, 211, 153, 0.1);
       --warning: #fbbf24;
@@ -1013,8 +1017,10 @@ HTML_TEMPLATE = """
       --bg: #f8fafc;
       --surface: #f1f5f9;
       --card: #ffffff;
+      --card-bg: #ffffff;
       --card-sub: #f8fafc;
       --card-hover: #f1f5f9;
+      --bg-hover: #f1f5f9;
       --border: #e2e8f0;
       --border-subtle: #f1f5f9;
       --text: #0f172a;
@@ -1023,6 +1029,8 @@ HTML_TEMPLATE = """
       --primary: #0284c7;
       --primary-hover: #0369a1;
       --primary-subtle: rgba(2, 132, 199, 0.08);
+      --accent: #0284c7;
+      --accent-hover: #0369a1;
       --success: #059669;
       --success-subtle: #ecfdf5;
       --warning: #d97706;
@@ -2093,8 +2101,25 @@ HTML_TEMPLATE = """
 
     @media (max-width: 900px) {
       body { padding: 1rem 0.75rem; }
+      .container { padding: 0; }
+      .top-bar { flex-direction: column; align-items: stretch; gap: 0.85rem; }
+      .brand-section { flex-wrap: wrap; }
+      .header-actions { flex-wrap: wrap; width: 100%; justify-content: flex-start; }
+      .view-switcher-bar { flex-direction: column; align-items: stretch; gap: 0.65rem; }
+      .view-switcher { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; padding-bottom: 0.25rem; }
+      .right-tools { width: 100%; justify-content: flex-start; }
       .search-box { min-width: 100%; }
       .filter-row { flex-direction: column; align-items: stretch; }
+      .activity-header { flex-direction: column; align-items: flex-start; gap: 0.75rem; }
+      .activity-stats-pills { flex-wrap: wrap; width: 100%; }
+      .velocity-chart-wrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .table-wrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .stats-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+    }
+    @media (max-width: 600px) {
+      .stats-grid { grid-template-columns: 1fr 1fr; }
+      .analytics-grid { grid-template-columns: 1fr; }
+      .monthly-grid { grid-template-columns: 1fr; }
     }
 
     /* Switch Toggle */
@@ -2810,7 +2835,7 @@ HTML_TEMPLATE = """
                   + Create New Profile
                 </button>
                 <button class="btn btn-ghost profile-add-action" style="color: var(--accent);" onclick="openAdminUnlockModal()">
-                  Admin Login 🔒
+                  Admin Master Login
                 </button>
                 {% endif %}
               </div>
@@ -2820,7 +2845,6 @@ HTML_TEMPLATE = """
       </div>
       <div class="header-actions">
         <button id="themeBtn" class="theme-toggle-btn" onclick="toggleTheme()" title="Toggle theme">Theme</button>
-        <button class="btn btn-secondary" onclick="openProfileSettingsModal()" title="Profile identity and optional auto-sync credentials">Profile Settings</button>
         <button class="btn btn-secondary" onclick="pickRandomProblem()" title="Pick random unsolved question from sheet">Random Pick</button>
         <button class="btn btn-secondary" onclick="toggleUploadZone()">Upload Sheet</button>
         <button id="ghSyncBtn" class="btn btn-secondary" onclick="syncGithub()">Sync GitHub</button>
@@ -3009,7 +3033,7 @@ HTML_TEMPLATE = """
         <div style="display: flex; align-items: center; gap: 0.65rem;">
           <div class="analytics-subtabs">
             <button class="analytics-subtab active" id="subtabSheet" onclick="switchAnalyticsTab('sheet')">Practice Sheet</button>
-            <button class="analytics-subtab" id="subtabAll" onclick="switchAnalyticsTab('all')">All Solved (106)</button>
+            <button class="analytics-subtab" id="subtabAll" onclick="switchAnalyticsTab('all')">All Solved ({{ all_solved|length }})</button>
           </div>
           <button class="btn btn-secondary" style="padding: 0.25rem 0.6rem; font-size: 0.78rem;" onclick="toggleAnalytics()">Close</button>
         </div>
@@ -3821,7 +3845,7 @@ HTML_TEMPLATE = """
         </div>
 
         <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: var(--radius-sm); padding: 0.65rem 0.8rem; font-size: 0.74rem; color: var(--text-muted);">
-          A dedicated copy of the 100 DSA Practice Problems will be initialized with 0 solved so you can track your personal progress without affecting other profiles.
+          A dedicated copy of the {{ total_problems }} DSA Practice Problems will be initialized with 0 solved so you can track your personal progress without affecting other profiles.
         </div>
       </div>
       <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.5rem;">
@@ -4109,6 +4133,7 @@ HTML_TEMPLATE = """
 
     // View Switcher (Sheet, Classwork, All Solved)
     function switchView(view) {
+      localStorage.setItem('active_view', view);
       const sheetSec = document.getElementById('sectionSheet');
       const cwSec = document.getElementById('sectionClasswork');
       const allSec = document.getElementById('sectionAllSolved');
@@ -4426,7 +4451,6 @@ HTML_TEMPLATE = """
       const activeView = localStorage.getItem('active_view');
       if (activeView) {
         switchView(activeView);
-        localStorage.removeItem('active_view');
       }
       const savedActTab = localStorage.getItem('active_activity_tab');
       if (savedActTab) {
@@ -4563,7 +4587,15 @@ HTML_TEMPLATE = """
             ghCell.innerHTML = `<a href="${ghUrl}" target="_blank" class="badge badge-gh-inrepo">${ghFolder} ↗</a>`;
             row.setAttribute('data-gh', 'in_repo');
           } else {
-            ghCell.innerHTML = '<span class="badge badge-gh-missing">Missing in GitHub</span>';
+            const probLink = row.querySelector('.prob-link');
+            const linkHref = probLink ? probLink.href : '';
+            const probTitle = row.getAttribute('data-name') || (probLink ? probLink.innerText.replace(' ↗', '') : '');
+            const topic = row.getAttribute('data-topic') || '';
+            const diff = row.getAttribute('data-difficulty') || '';
+            ghCell.innerHTML = `<div style="display: inline-flex; align-items: center; gap: 0.35rem;">
+              <span class="badge badge-gh-missing">Missing in GitHub</span>
+              <button class="btn-commit-icon" onclick="commitProblemToGithub('${linkHref}', '${probTitle.replace(/'/g, "\\'")}', '${topic}', '${diff}')" title="Push solution template to GitHub">Commit ↗</button>
+            </div>`;
             row.setAttribute('data-gh', 'missing');
           }
         } else {
@@ -5628,12 +5660,20 @@ HTML_TEMPLATE = """
         if (data.success) {
           showToast(`Committed ${data.folder} to GitHub repo!`);
           const slug = link.split('problems/')[1]?.split('/')[0] || '';
-          document.querySelectorAll(`tr[data-slug="${slug}"]`).forEach(row => {
-            const ghCell = row.children[5] || row.children[4];
-            if (ghCell) {
-              ghCell.innerHTML = `<a href="${data.url}" target="_blank" class="badge badge-gh-inrepo" title="View in GitHub">${data.folder} ↗</a>`;
+          document.querySelectorAll('tr').forEach(row => {
+            const probLink = row.querySelector('.prob-link');
+            if (probLink && (probLink.href.includes('/' + slug) || probLink.href.includes(slug))) {
+              const ghCell = row.querySelector('.gh-cell') || row.querySelector('td:nth-last-child(1)') || row.querySelector('td:nth-last-child(2)');
+              if (ghCell) {
+                ghCell.innerHTML = `<a href="${data.url}" target="_blank" class="badge badge-gh-inrepo" title="View in GitHub">${data.folder} ↗</a>`;
+                row.setAttribute('data-gh', 'in_repo');
+                row.setAttribute('data-gh-exists', 'true');
+                row.setAttribute('data-gh-url', data.url);
+                row.setAttribute('data-gh-folder', data.folder);
+              }
             }
           });
+          recountGhStats();
         } else if (data.needs_token || data.needs_auth) {
           showToast(data.error || 'GitHub token required. Opening Profile Settings...', false);
           openProfileSettingsModal();
