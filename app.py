@@ -6,6 +6,8 @@ import threading
 import datetime
 import time
 import base64
+import hashlib
+import hmac
 from pathlib import Path
 from flask import Flask, render_template_string, request, jsonify, send_file, Response
 from openpyxl import Workbook, load_workbook
@@ -53,13 +55,45 @@ PROFILES_FILE = BASE_DIR / "user_profiles.json"
 USERS_DIR = BASE_DIR / "users"
 USERS_DIR.mkdir(exist_ok=True)
 
+ADMIN_PIN = os.environ.get('ADMIN_PIN', '2026').strip()
+ADMIN_SECRET = os.environ.get('ADMIN_SECRET', 'sync_center_super_secret_admin_key_2026').strip()
+
+def get_admin_token():
+    return hashlib.sha256(f"{ADMIN_PIN}:{ADMIN_SECRET}".encode('utf-8')).hexdigest()
+
+def is_admin_authenticated():
+    from flask import has_request_context, request
+    if not has_request_context():
+        return True
+    
+    token = request.cookies.get('admin_token') or request.headers.get('X-Admin-Token')
+    if token and hmac.compare_digest(token, get_admin_token()):
+        return True
+        
+    # On local Mac (127.0.0.1), stay authenticated as admin unless explicitly logged out
+    if request.remote_addr in ('127.0.0.1', '::1') and request.cookies.get('admin_logged_out') != 'true':
+        return True
+        
+    return False
+
 DEFAULT_PROFILES = {
     "tamanna": {
         "id": "tamanna",
         "name": "Tamanna",
         "leetcode_user": "__Tamanna",
         "github_repo": "Tamannamangla/Programming-Abstractions",
-        "is_default": True
+        "is_default": True,
+        "is_admin": True,
+        "created_at": "2026-11-28 00:00:00"
+    },
+    "guest": {
+        "id": "guest",
+        "name": "Guest Practice",
+        "leetcode_user": "guest_coder",
+        "github_repo": "guest/practice-solutions",
+        "is_default": False,
+        "is_admin": False,
+        "created_at": "2026-11-28 00:00:00"
     }
 }
 
@@ -68,7 +102,11 @@ def load_profiles():
         try:
             with open(PROFILES_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-                return data.get('profiles', DEFAULT_PROFILES), data.get('active_profile_id', 'tamanna')
+                profs = data.get('profiles', DEFAULT_PROFILES)
+                for k, v in DEFAULT_PROFILES.items():
+                    if k not in profs:
+                        profs[k] = v
+                return profs, data.get('active_profile_id', 'tamanna')
         except Exception:
             pass
     return DEFAULT_PROFILES, 'tamanna'
@@ -85,9 +123,20 @@ def get_current_profile_id():
             if request.is_json and request.json:
                 pid = pid or request.json.get('profile_id')
             profiles, default_id = load_profiles()
+            
+            # Security: If requested profile is tamanna, require admin auth
+            if pid == 'tamanna':
+                if is_admin_authenticated():
+                    return 'tamanna'
+                return 'guest'
+                
             if pid and pid in profiles:
                 return pid
-            return default_id
+                
+            # If no pid specified: admin gets tamanna, strangers get guest
+            if is_admin_authenticated():
+                return 'tamanna'
+            return 'guest'
     except Exception:
         pass
     return 'tamanna'
@@ -2700,6 +2749,9 @@ HTML_TEMPLATE = """
           <div class="brand-meta">
             <span class="badge-account">Account: <strong>{{ active_profile.leetcode_user }}</strong></span>
             <span class="badge-account">Repo: <a href="https://github.com/{{ active_profile.github_repo }}" target="_blank">{{ active_profile.github_repo }} ↗</a></span>
+            {% if is_admin %}
+            <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: var(--success); border: 1px solid rgba(16, 185, 129, 0.35); font-size: 0.68rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 999px;">Admin Verified</span>
+            {% endif %}
             <div class="profile-switcher-container">
               <button class="profile-switch-btn" onclick="toggleProfileMenu(event)" title="Switch User or Connect New ID">
                 <span class="profile-avatar-pill">{{ active_profile.name[0] | upper }}</span>
@@ -2707,14 +2759,18 @@ HTML_TEMPLATE = """
                 <span class="profile-arrow">▾</span>
               </button>
               <div id="profileDropdownMenu" class="profile-dropdown-card">
-                <div class="dropdown-heading">Connected Profiles</div>
+                {% if is_admin %}
+                <div class="dropdown-heading" style="display: flex; justify-content: space-between; align-items: center;">
+                  <span>Admin Workspace</span>
+                  <span style="font-size: 0.68rem; color: var(--accent); font-weight: 700;">Total: {{ total_profiles_count }} Users</span>
+                </div>
                 {% for pid, p in all_profiles.items() %}
                 <div class="dropdown-profile-row {% if pid == active_profile.id %}active-profile{% endif %}" onclick="selectProfile('{{ pid }}')">
                   <div class="profile-row-avatar">{{ p.name[0] | upper }}</div>
                   <div class="profile-row-info">
                     <span class="profile-row-name">
                       {{ p.name }}
-                      {% if p.is_default %}<span class="badge-tag">Default</span>{% endif %}
+                      {% if pid == 'tamanna' or p.is_admin %}<span class="badge-tag" style="color: var(--success);">Admin</span>{% endif %}
                     </span>
                     <span class="profile-row-meta">{{ p.leetcode_user }} &bull; {{ p.github_repo.split('/')[-1] if '/' in p.github_repo else p.github_repo }}</span>
                   </div>
@@ -2724,12 +2780,39 @@ HTML_TEMPLATE = """
                 </div>
                 {% endfor %}
                 <div class="dropdown-divider"></div>
+                <button class="btn btn-secondary profile-add-action" style="margin-bottom: 0.35rem;" onclick="openAdminDirectoryModal()">
+                  View All Users ({{ total_profiles_count }})
+                </button>
                 <button class="btn btn-secondary profile-add-action" style="margin-bottom: 0.35rem;" onclick="openProfileSettingsModal()">
                   Profile & Auth Settings
                 </button>
-                <button class="btn btn-ghost profile-add-action" onclick="openNewProfileModal()">
-                  + Connect Another LeetCode ID
+                <button class="btn btn-ghost profile-add-action" style="margin-bottom: 0.35rem;" onclick="openNewProfileModal()">
+                  + Connect Another ID
                 </button>
+                <button class="btn btn-ghost profile-add-action" style="color: var(--danger);" onclick="lockAdminMode()">
+                  Lock Admin Mode
+                </button>
+                {% else %}
+                <div class="dropdown-heading">My Profile</div>
+                <div class="dropdown-profile-row active-profile">
+                  <div class="profile-row-avatar">{{ active_profile.name[0] | upper }}</div>
+                  <div class="profile-row-info">
+                    <span class="profile-row-name">{{ active_profile.name }}</span>
+                    <span class="profile-row-meta">{{ active_profile.leetcode_user }}</span>
+                  </div>
+                  <span class="profile-check-icon">&#10003;</span>
+                </div>
+                <div class="dropdown-divider"></div>
+                <button class="btn btn-secondary profile-add-action" style="margin-bottom: 0.35rem;" onclick="openProfileSettingsModal()">
+                  My Profile & Credentials
+                </button>
+                <button class="btn btn-ghost profile-add-action" style="margin-bottom: 0.35rem;" onclick="openNewProfileModal()">
+                  + Create New Profile
+                </button>
+                <button class="btn btn-ghost profile-add-action" style="color: var(--accent);" onclick="openAdminUnlockModal()">
+                  Admin Login 🔒
+                </button>
+                {% endif %}
               </div>
             </div>
           </div>
@@ -3844,6 +3927,101 @@ HTML_TEMPLATE = """
       </div>
     </div>
   </div>
+
+  <!-- Modal: Admin PIN Unlock -->
+  <div id="adminUnlockModal" class="modal-overlay" onclick="closeAdminUnlockModal(event)">
+    <div class="modal-card" style="width: 420px;" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size: 1.05rem; font-weight: 700;">Admin Master Unlock</h3>
+          <p style="font-size: 0.76rem; color: var(--text-dim); margin-top: 0.2rem;">
+            Enter the Owner PIN to access Tamanna's profile & global user directory.
+          </p>
+        </div>
+        <button class="btn btn-ghost" style="padding: 0.2rem 0.5rem;" onclick="closeAdminUnlockModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="margin-bottom: 0.75rem;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Admin Security PIN</label>
+          <input type="password" id="adminPinInput" class="search-input" placeholder="Enter PIN (e.g. 2026)" style="width: 100%; margin-top: 0.35rem; padding: 0.5rem 0.75rem; letter-spacing: 0.2em; font-size: 1rem; text-align: center;" onkeydown="if(event.key==='Enter') submitAdminLogin()">
+        </div>
+        <div id="adminUnlockFeedback" style="font-size: 0.76rem; min-height: 18px; color: var(--danger); text-align: center; margin-top: 0.3rem;"></div>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+        <button class="btn btn-secondary" onclick="closeAdminUnlockModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="submitAdminLogin()">Unlock Admin Access</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Admin Global User Directory -->
+  {% if is_admin %}
+  <div id="adminDirectoryModal" class="modal-overlay" onclick="closeAdminDirectoryModal(event)">
+    <div class="modal-card" style="width: 720px; max-width: 95vw;" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size: 1.05rem; font-weight: 700;">Admin Dashboard — Registered Users Directory</h3>
+          <p style="font-size: 0.76rem; color: var(--text-dim); margin-top: 0.2rem;">
+            Total Registered Users: <strong>{{ total_profiles_count }}</strong>. Non-admin users cannot see or access other profiles.
+          </p>
+        </div>
+        <button class="btn btn-ghost" style="padding: 0.2rem 0.5rem;" onclick="closeAdminDirectoryModal()">&times;</button>
+      </div>
+      <div class="modal-body" style="max-height: 65vh; overflow-y: auto;">
+        <table class="problem-table" style="width: 100%; font-size: 0.8rem;">
+          <thead>
+            <tr>
+              <th style="padding: 0.6rem 0.75rem;">User</th>
+              <th style="padding: 0.6rem 0.75rem;">LeetCode / GitHub</th>
+              <th style="padding: 0.6rem 0.75rem; text-align: center;">Practice Solved</th>
+              <th style="padding: 0.6rem 0.75rem; text-align: right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for u in admin_directory %}
+            <tr>
+              <td style="padding: 0.65rem 0.75rem; font-weight: 600;">
+                <div style="display: flex; align-items: center; gap: 0.5rem;">
+                  <span class="profile-avatar-pill" style="width: 24px; height: 24px; font-size: 0.7rem;">{{ u.name[0] | upper }}</span>
+                  <span>{{ u.name }}</span>
+                  {% if u.is_admin %}
+                  <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: var(--success); font-size: 0.62rem; padding: 0.1rem 0.4rem; border-radius: 4px;">Admin</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td style="padding: 0.65rem 0.75rem; color: var(--text-muted);">
+                <div><strong>{{ u.leetcode_user }}</strong></div>
+                <div style="font-size: 0.72rem; color: var(--text-dim);">{{ u.github_repo or 'No repo' }}</div>
+              </td>
+              <td style="padding: 0.65rem 0.75rem; text-align: center;">
+                <span style="font-weight: 700; color: {% if u.solved_count > 0 %}var(--success){% else %}var(--text-dim){% endif %};">
+                  {{ u.solved_count }} / {{ u.total_count }}
+                </span>
+              </td>
+              <td style="padding: 0.65rem 0.75rem; text-align: right;">
+                <div style="display: inline-flex; gap: 0.35rem;">
+                  <button class="btn btn-secondary" style="padding: 0.25rem 0.55rem; font-size: 0.72rem;" onclick="adminSwitchToUser('{{ u.id }}')">
+                    Switch &rarr;
+                  </button>
+                  {% if not u.is_admin and u.id != 'tamanna' and u.id != 'guest' %}
+                  <button class="btn btn-ghost" style="padding: 0.25rem 0.45rem; font-size: 0.72rem; color: var(--danger);" onclick="adminDeleteUser('{{ u.id }}', '{{ u.name }}')">
+                    Delete
+                  </button>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
+        <span style="font-size: 0.74rem; color: var(--text-dim);">Logged in as Admin (Tamanna)</span>
+        <button class="btn btn-secondary" onclick="closeAdminDirectoryModal()">Close</button>
+      </div>
+    </div>
+  </div>
+  {% endif %}
 
   <!-- Modal: Not Able to Solve / Stuck Explanation -->
   <div id="stuckModal" class="modal-overlay" onclick="closeStuckModal(event)">
@@ -5144,6 +5322,122 @@ HTML_TEMPLATE = """
       }
     }
 
+    // ================= ADMIN CONTROLS =================
+    function openAdminUnlockModal() {
+      const menu = document.getElementById('profileDropdownMenu');
+      if (menu) menu.classList.remove('active');
+      const modal = document.getElementById('adminUnlockModal');
+      if (modal) modal.classList.add('active');
+      const pin = document.getElementById('adminPinInput');
+      if (pin) {
+        pin.value = '';
+        setTimeout(() => pin.focus(), 100);
+      }
+      const fb = document.getElementById('adminUnlockFeedback');
+      if (fb) fb.innerText = '';
+    }
+
+    function closeAdminUnlockModal(e) {
+      if (e && e.target !== e.currentTarget) return;
+      const modal = document.getElementById('adminUnlockModal');
+      if (modal) modal.classList.remove('active');
+    }
+
+    async function submitAdminLogin() {
+      const pin = document.getElementById('adminPinInput')?.value.trim();
+      const fb = document.getElementById('adminUnlockFeedback');
+      if (!pin) {
+        if (fb) fb.innerText = 'Please enter the Admin PIN';
+        return;
+      }
+      try {
+        const res = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin: pin })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Admin access verified! Welcome Tamanna');
+          closeAdminUnlockModal();
+          setTimeout(() => location.reload(), 400);
+        } else {
+          if (fb) fb.innerText = data.error || 'Invalid PIN';
+          showToast(data.error || 'Invalid Admin PIN', false);
+        }
+      } catch (err) {
+        if (fb) fb.innerText = 'Login error';
+        showToast('Error verifying PIN: ' + err, false);
+      }
+    }
+
+    function openAdminDirectoryModal() {
+      const menu = document.getElementById('profileDropdownMenu');
+      if (menu) menu.classList.remove('active');
+      const modal = document.getElementById('adminDirectoryModal');
+      if (modal) modal.classList.add('active');
+    }
+
+    function closeAdminDirectoryModal(e) {
+      if (e && e.target !== e.currentTarget) return;
+      const modal = document.getElementById('adminDirectoryModal');
+      if (modal) modal.classList.remove('active');
+    }
+
+    async function adminSwitchToUser(pid) {
+      try {
+        const res = await fetch('/api/profiles/switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profile_id: pid })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Switched to profile: ${data.profile.name}`);
+          setTimeout(() => location.reload(), 300);
+        } else {
+          showToast(data.error || 'Failed to switch profile', false);
+        }
+      } catch (err) {
+        showToast('Error switching profile: ' + err, false);
+      }
+    }
+
+    async function adminDeleteUser(pid, name) {
+      if (!confirm(`Are you sure you want to permanently delete profile "${name}"? This will delete their personal progress sheet.`)) {
+        return;
+      }
+      try {
+        const res = await fetch('/api/admin/delete_user', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profile_id: pid })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Profile "${name}" removed`);
+          setTimeout(() => location.reload(), 400);
+        } else {
+          showToast(data.error || 'Failed to delete profile', false);
+        }
+      } catch (err) {
+        showToast('Error deleting profile: ' + err, false);
+      }
+    }
+
+    async function lockAdminMode() {
+      try {
+        const res = await fetch('/api/admin/logout', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Admin mode locked. Returning to guest view.');
+          setTimeout(() => location.reload(), 400);
+        }
+      } catch (err) {
+        showToast('Error locking admin: ' + err, false);
+      }
+    }
+
     function openAutoSyncModal() {
       document.getElementById('autoSyncModal').classList.add('active');
       fetchSyncSettings();
@@ -5577,6 +5871,33 @@ def index():
         all_topic_breakdowns.append({'name': t_name, 'total': st['total'], 'gh_synced': st['gh_synced'], 'pct': pct})
     all_topic_breakdowns.sort(key=lambda x: (-x['total'], x['name']))
 
+    is_admin = is_admin_authenticated()
+    profiles, _ = load_profiles()
+    total_profiles_count = len(profiles)
+
+    # Privacy: Non-admin visitors only see their own active profile!
+    if is_admin:
+        visible_profiles = profiles
+    else:
+        visible_profiles = {cur_profile['id']: cur_profile}
+
+    admin_directory = []
+    if is_admin:
+        for pid, p in profiles.items():
+            p_store = load_store(pid)
+            p_solved = sum(1 for item in p_store if item.get('account_status') == 'Already solved')
+            admin_directory.append({
+                'id': pid,
+                'name': p.get('name', pid),
+                'leetcode_user': p.get('leetcode_user', ''),
+                'github_repo': p.get('github_repo', ''),
+                'solved_count': p_solved,
+                'total_count': len(p_store),
+                'is_admin': p.get('is_admin', False) or pid == 'tamanna',
+                'created_at': p.get('created_at', 'Existing')
+            })
+        admin_directory.sort(key=lambda x: (not x['is_admin'], x['name']))
+
     top_topics = all_topics_counts.most_common(12)
 
     return render_template_string(
@@ -5584,7 +5905,10 @@ def index():
         github_repo=active_repo,
         leetcode_user=active_user,
         active_profile=cur_profile,
-        all_profiles=profiles,
+        all_profiles=visible_profiles,
+        admin_directory=admin_directory,
+        is_admin=is_admin,
+        total_profiles_count=total_profiles_count,
         sheet_problems=sheet_problems,
         topics=sorted(list(topic_stats.keys())),
         topic_breakdowns=topic_breakdowns,
@@ -5615,15 +5939,95 @@ def index():
         has_github_token=bool(get_profile_github_token())
     )
 
+@app.route('/api/admin/login', methods=['POST'])
+def api_admin_login():
+    data = request.json or {}
+    pin = str(data.get('pin', '')).strip()
+    admin_pin = os.environ.get('ADMIN_PIN', '2026').strip()
+    if pin == admin_pin:
+        token = get_admin_token()
+        resp = jsonify({
+            'success': True,
+            'message': 'Admin authenticated successfully. Welcome back, Tamanna!',
+            'active_id': 'tamanna'
+        })
+        resp.set_cookie('admin_token', token, max_age=30*24*3600, path='/', httponly=True, samesite='Lax')
+        resp.set_cookie('active_profile', 'tamanna', max_age=30*24*3600, path='/')
+        resp.set_cookie('admin_logged_out', '', max_age=0, path='/')
+        return resp
+    return jsonify({'success': False, 'error': 'Invalid Admin PIN'}), 401
+
+@app.route('/api/admin/logout', methods=['POST'])
+def api_admin_logout():
+    resp = jsonify({'success': True, 'message': 'Admin mode locked'})
+    resp.set_cookie('admin_token', '', max_age=0, path='/')
+    resp.set_cookie('admin_logged_out', 'true', max_age=30*24*3600, path='/')
+    resp.set_cookie('active_profile', 'guest', max_age=30*24*3600, path='/')
+    return resp
+
+@app.route('/api/admin/users', methods=['GET'])
+def api_admin_users():
+    if not is_admin_authenticated():
+        return jsonify({'success': False, 'error': 'Admin authorization required'}), 403
+    profiles, _ = load_profiles()
+    users_list = []
+    for pid, p in profiles.items():
+        p_store = load_store(pid)
+        p_solved = sum(1 for item in p_store if item.get('account_status') == 'Already solved')
+        users_list.append({
+            'id': pid,
+            'name': p.get('name', pid),
+            'leetcode_user': p.get('leetcode_user', ''),
+            'github_repo': p.get('github_repo', ''),
+            'solved_count': p_solved,
+            'total_count': len(p_store),
+            'is_admin': p.get('is_admin', False) or pid == 'tamanna',
+            'created_at': p.get('created_at', 'Existing')
+        })
+    users_list.sort(key=lambda x: (not x['is_admin'], x['name']))
+    return jsonify({'success': True, 'total_profiles': len(users_list), 'users': users_list})
+
+@app.route('/api/admin/delete_user', methods=['POST'])
+def api_admin_delete_user():
+    if not is_admin_authenticated():
+        return jsonify({'success': False, 'error': 'Admin authorization required'}), 403
+    data = request.json or {}
+    pid = data.get('profile_id', '').strip()
+    if pid in ('tamanna', 'guest'):
+        return jsonify({'success': False, 'error': 'Cannot delete default system profiles'}), 400
+    profiles, active_id = load_profiles()
+    if pid in profiles:
+        del profiles[pid]
+        s_file = get_store_file_for(pid)
+        if s_file.exists():
+            try: s_file.unlink()
+            except Exception: pass
+        save_profiles(profiles, active_id='tamanna')
+        return jsonify({'success': True, 'message': f'Profile {pid} deleted'})
+    return jsonify({'success': False, 'error': 'Profile not found'}), 404
+
 @app.route('/api/profiles', methods=['GET'])
 def api_get_profiles():
     profiles, active_id = load_profiles()
     cur_id = get_current_profile_id()
-    return jsonify({
-        'success': True,
-        'active_id': cur_id,
-        'profiles': profiles
-    })
+    is_admin = is_admin_authenticated()
+    if is_admin:
+        return jsonify({
+            'success': True,
+            'is_admin': True,
+            'active_id': cur_id,
+            'total_profiles': len(profiles),
+            'profiles': profiles
+        })
+    else:
+        cur_p = profiles.get(cur_id, profiles.get('guest', DEFAULT_PROFILES['guest']))
+        return jsonify({
+            'success': True,
+            'is_admin': False,
+            'active_id': cur_id,
+            'total_profiles': 1,
+            'profiles': {cur_id: cur_p}
+        })
 
 @app.route('/api/profiles/switch', methods=['POST'])
 def api_switch_profile():
@@ -5632,6 +6036,14 @@ def api_switch_profile():
     profiles, _ = load_profiles()
     if pid not in profiles:
         return jsonify({'success': False, 'error': f'Profile {pid} not found'}), 404
+    
+    if pid == 'tamanna' and not is_admin_authenticated():
+        return jsonify({'success': False, 'needs_pin': True, 'error': 'Admin PIN required to access Tamanna master profile'}), 403
+
+    cur_id = get_current_profile_id()
+    if pid != cur_id and not is_admin_authenticated():
+        return jsonify({'success': False, 'needs_pin': True, 'error': 'Access denied: You can only access your own profile'}), 403
+
     save_profiles(profiles, active_id=pid)
     resp = jsonify({'success': True, 'active_id': pid, 'profile': profiles[pid]})
     resp.set_cookie('active_profile', pid, max_age=30*24*3600, path='/')
