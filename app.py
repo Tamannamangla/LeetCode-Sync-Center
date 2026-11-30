@@ -2099,27 +2099,420 @@ HTML_TEMPLATE = """
     @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
     @keyframes slideUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
 
-    @media (max-width: 900px) {
-      body { padding: 1rem 0.75rem; }
-      .container { padding: 0; }
-      .top-bar { flex-direction: column; align-items: stretch; gap: 0.85rem; }
-      .brand-section { flex-wrap: wrap; }
-      .header-actions { flex-wrap: wrap; width: 100%; justify-content: flex-start; }
-      .view-switcher-bar { flex-direction: column; align-items: stretch; gap: 0.65rem; }
-      .view-switcher { overflow-x: auto; flex-wrap: nowrap; -webkit-overflow-scrolling: touch; padding-bottom: 0.25rem; }
-      .right-tools { width: 100%; justify-content: flex-start; }
-      .search-box { min-width: 100%; }
-      .filter-row { flex-direction: column; align-items: stretch; }
-      .activity-header { flex-direction: column; align-items: flex-start; gap: 0.75rem; }
-      .activity-stats-pills { flex-wrap: wrap; width: 100%; }
-      .velocity-chart-wrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-      .table-wrapper { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-      .stats-grid { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+    /* ================= RESPONSIVE SYSTEM (MOBILE, TABLET, LAPTOP, DESKTOP) ================= */
+
+    /* Small Laptops & Horizontal Tablets (1024px - 1280px) */
+    @media (max-width: 1280px) {
+      .container { max-width: 100%; padding: 0 0.5rem; }
+      .top-bar { gap: 1rem; }
+      .header-actions { gap: 0.35rem; }
+      .header-actions .btn { padding: 0.42rem 0.75rem; font-size: 0.8rem; }
+      .stats-grid { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
     }
-    @media (max-width: 600px) {
-      .stats-grid { grid-template-columns: 1fr 1fr; }
-      .analytics-grid { grid-template-columns: 1fr; }
-      .monthly-grid { grid-template-columns: 1fr; }
+
+    /* Tablets (768px - 1023px) */
+    @media (max-width: 1023px) {
+      body { padding: 1.25rem 1rem 3rem; }
+      .container { max-width: 100%; padding: 0; }
+      
+      /* Top Bar */
+      .top-bar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 1rem;
+        padding-bottom: 1rem;
+      }
+      .brand-section {
+        width: 100%;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .brand-meta {
+        flex-wrap: wrap;
+        gap: 0.4rem;
+      }
+      .header-actions {
+        width: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        align-items: center;
+      }
+      .header-actions .btn {
+        flex: 1 1 auto;
+        min-width: 110px;
+        justify-content: center;
+      }
+
+      /* View Navigation */
+      .view-switcher-bar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.75rem;
+      }
+      .view-switcher {
+        overflow-x: auto;
+        flex-wrap: nowrap;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding: 0.25rem;
+      }
+      .view-switcher::-webkit-scrollbar { display: none; }
+      .view-btn {
+        white-space: nowrap;
+        padding: 0.45rem 0.9rem;
+        font-size: 0.82rem;
+      }
+      .right-tools {
+        width: 100%;
+        justify-content: flex-start;
+        gap: 0.5rem;
+      }
+
+      /* Activity Hub */
+      .activity-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.85rem;
+      }
+      .activity-stats-pills {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0.5rem;
+        width: 100%;
+      }
+      .activity-pill {
+        width: 100%;
+        justify-content: space-between;
+      }
+      .activity-nav-tabs {
+        display: flex;
+        overflow-x: auto;
+        width: 100%;
+        scrollbar-width: none;
+      }
+      .activity-nav-tabs::-webkit-scrollbar { display: none; }
+      .act-tab-btn {
+        white-space: nowrap;
+        flex: 1;
+        text-align: center;
+      }
+      .velocity-chart-wrapper {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      .velocity-bars-container {
+        min-width: 540px;
+      }
+      .weekday-row {
+        grid-template-columns: 80px 1fr 110px;
+        gap: 0.65rem;
+      }
+      .monthly-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .sprint-strip-card {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      .sprint-grid {
+        min-width: 620px;
+      }
+
+      /* Stats & KPI Grid */
+      .stats-grid {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 0.75rem;
+      }
+
+      /* Filter Panel */
+      .filter-panel {
+        position: static;
+        padding: 1rem;
+      }
+      .filter-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.75rem;
+      }
+      .filter-group {
+        width: 100%;
+        gap: 0.4rem;
+      }
+      .search-box-wrapper {
+        width: 100%;
+        max-width: 100% !important;
+      }
+      .search-box {
+        width: 100%;
+        min-width: 100%;
+      }
+      .select-dropdown {
+        width: 100%;
+      }
+      .topic-pills-wrap {
+        max-height: 150px;
+        overflow-y: auto;
+      }
+
+      /* Table Wrapper */
+      .table-wrapper {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        max-height: 650px;
+      }
+      table {
+        min-width: 780px;
+      }
+
+      /* Modals */
+      .modal-card {
+        width: 94vw !important;
+        max-width: 94vw !important;
+      }
+    }
+
+    /* Mobile Phones (480px - 767px) */
+    @media (max-width: 767px) {
+      body {
+        padding: 0.85rem 0.65rem 2.5rem;
+      }
+
+      /* Brand Header */
+      .brand-section {
+        gap: 0.65rem;
+      }
+      .brand-logo {
+        width: 30px;
+        height: 30px;
+        font-size: 0.85rem;
+      }
+      .brand h1 {
+        font-size: 1.12rem;
+      }
+      .brand-meta {
+        font-size: 0.74rem;
+        gap: 0.35rem;
+      }
+      .badge-account {
+        font-size: 0.7rem;
+        padding: 0.12rem 0.45rem;
+        max-width: 180px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* Actions Grid */
+      .header-actions {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0.4rem;
+      }
+      .header-actions .btn {
+        padding: 0.45rem 0.5rem;
+        font-size: 0.76rem;
+        min-width: 0;
+        width: 100%;
+        justify-content: center;
+        text-align: center;
+      }
+      .header-actions a.btn-primary {
+        grid-column: span 2;
+        padding: 0.55rem;
+        font-size: 0.82rem;
+        font-weight: 700;
+      }
+
+      /* KPI Cards */
+      .stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0.55rem;
+      }
+      .stat-card {
+        padding: 0.8rem 0.85rem;
+      }
+      .stat-card .label {
+        font-size: 0.68rem;
+        margin-bottom: 0.2rem;
+      }
+      .stat-card .val {
+        font-size: 1.45rem;
+      }
+      .stat-card .sub {
+        font-size: 0.68rem;
+        margin-top: 0.25rem;
+      }
+
+      /* Progress Multi-Bar */
+      .progress-box {
+        padding: 0.85rem 1rem;
+      }
+      .progress-legend {
+        gap: 0.6rem;
+        font-size: 0.72rem;
+      }
+
+      /* Analytics */
+      .analytics-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.6rem;
+      }
+      .analytics-grid {
+        grid-template-columns: 1fr;
+      }
+
+      /* Activity Hub */
+      .activity-card {
+        padding: 0.9rem;
+      }
+      .activity-stats-pills {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0.4rem;
+      }
+      .activity-pill {
+        padding: 0.35rem 0.55rem;
+        font-size: 0.72rem;
+      }
+      .activity-pill strong {
+        font-size: 0.8rem;
+      }
+      .activity-nav-tabs {
+        flex-direction: column;
+      }
+      .act-tab-btn {
+        padding: 0.45rem;
+        font-size: 0.75rem;
+      }
+      .weekday-row {
+        grid-template-columns: 65px 1fr 90px;
+        gap: 0.45rem;
+      }
+      .weekday-name {
+        font-size: 0.75rem;
+      }
+      .weekday-stats-label {
+        font-size: 0.68rem;
+      }
+      .weekday-insight {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.35rem;
+        font-size: 0.72rem;
+      }
+      .monthly-grid {
+        grid-template-columns: 1fr;
+      }
+
+      /* Classwork Creator */
+      .classwork-input-card {
+        padding: 0.95rem;
+      }
+      .cw-input-row {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.5rem;
+      }
+      .cw-input-group {
+        min-width: 100%;
+      }
+      .cw-input-row .btn {
+        width: 100%;
+        justify-content: center;
+        padding: 0.5rem;
+      }
+
+      /* Filters */
+      .filter-panel {
+        padding: 0.85rem;
+      }
+      .filter-tab {
+        padding: 0.3rem 0.6rem;
+        font-size: 0.76rem;
+      }
+      .topic-pill {
+        padding: 0.22rem 0.55rem;
+        font-size: 0.74rem;
+      }
+      .filter-summary {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.5rem;
+      }
+
+      /* Modals */
+      .modal-card {
+        width: 96vw !important;
+        max-width: 96vw !important;
+        max-height: 90vh;
+        border-radius: var(--radius-lg);
+      }
+      .modal-header {
+        padding: 0.85rem 1rem;
+      }
+      .modal-header h3 {
+        font-size: 1rem;
+      }
+      .modal-body {
+        padding: 1rem 0.9rem;
+        font-size: 0.85rem;
+        max-height: 68vh;
+      }
+      .modal-body div[style*="grid-template-columns: 1fr 1fr"] {
+        grid-template-columns: 1fr !important;
+        gap: 0.5rem !important;
+      }
+      .modal-footer {
+        padding: 0.75rem 0.9rem;
+        flex-direction: column-reverse;
+        align-items: stretch;
+      }
+      .modal-footer .btn {
+        width: 100%;
+        justify-content: center;
+      }
+
+      /* Slide-Over Drawer */
+      .drawer {
+        width: 100vw;
+        max-width: 100vw;
+        right: -100vw;
+        padding: 1.25rem 1rem;
+      }
+    }
+
+    /* Small Mobile Phones (< 480px: iPhone SE, Galaxy Mini, etc.) */
+    @media (max-width: 480px) {
+      body {
+        padding: 0.6rem 0.45rem 2rem;
+      }
+      .brand-section {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.45rem;
+      }
+      .stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0.45rem;
+      }
+      .stat-card {
+        padding: 0.65rem 0.7rem;
+      }
+      .stat-card .val {
+        font-size: 1.25rem;
+      }
+      .activity-stats-pills {
+        grid-template-columns: 1fr;
+      }
+      .weekday-row {
+        grid-template-columns: 55px 1fr 75px;
+        gap: 0.35rem;
+      }
+      .weekday-name {
+        font-size: 0.72rem;
+      }
     }
 
     /* Switch Toggle */
@@ -3795,7 +4188,7 @@ HTML_TEMPLATE = """
 
   <!-- Modal: Connect New User Profile -->
   <div id="newProfileModal" class="modal-overlay" onclick="closeNewProfileModal(event)">
-    <div class="modal-card" style="width: 500px;" onclick="event.stopPropagation()">
+    <div class="modal-card" style="width: 500px; max-width: 95vw;" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
           <h3 style="font-size: 1.05rem; font-weight: 700;">Connect LeetCode & GitHub Profile</h3>
@@ -3857,7 +4250,7 @@ HTML_TEMPLATE = """
 
   <!-- Modal: Profile & Optional Integrations Settings -->
   <div id="profileSettingsModal" class="modal-overlay" onclick="closeProfileSettingsModal(event)">
-    <div class="modal-card" style="width: 540px;" onclick="event.stopPropagation()">
+    <div class="modal-card" style="width: 540px; max-width: 95vw;" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
           <h3 style="font-size: 1.05rem; font-weight: 700;">Profile & Optional Integrations</h3>
@@ -3954,7 +4347,7 @@ HTML_TEMPLATE = """
 
   <!-- Modal: Admin PIN Unlock -->
   <div id="adminUnlockModal" class="modal-overlay" onclick="closeAdminUnlockModal(event)">
-    <div class="modal-card" style="width: 420px;" onclick="event.stopPropagation()">
+    <div class="modal-card" style="width: 420px; max-width: 95vw;" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
           <h3 style="font-size: 1.05rem; font-weight: 700;">Admin Master Unlock</h3>
@@ -4049,7 +4442,7 @@ HTML_TEMPLATE = """
 
   <!-- Modal: Not Able to Solve / Stuck Explanation -->
   <div id="stuckModal" class="modal-overlay" onclick="closeStuckModal(event)">
-    <div class="modal-card" style="width: 520px;" onclick="event.stopPropagation()">
+    <div class="modal-card" style="width: 520px; max-width: 95vw;" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3>Mark as Not Able to Solve</h3>
         <button class="btn btn-ghost" style="padding: 0.2rem 0.5rem;" onclick="closeStuckModal()">✕</button>
