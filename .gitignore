@@ -13,4 +13,6 @@ env/
 # Uploads and temporary
 uploads/*
 !uploads/.gitkeep
+users/*
+!users/.gitkeep
 .DS_Store

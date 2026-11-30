@@ -1,0 +1,12 @@
+{
+  "active_profile_id": "tamanna",
+  "profiles": {
+    "tamanna": {
+      "id": "tamanna",
+      "name": "Tamanna",
+      "leetcode_user": "__Tamanna",
+      "github_repo": "Tamannamangla/Programming-Abstractions",
+      "is_default": true
+    }
+  }
+}

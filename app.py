@@ -32,6 +32,75 @@ GITHUB_REPO = "Tamannamangla/Programming-Abstractions"
 SYNC_SETTINGS_FILE = BASE_DIR / "sync_settings.json"
 ALL_PROBLEMS_CACHE_FILE = BASE_DIR / "leetcode_all_problems_cache.json"
 
+PROFILES_FILE = BASE_DIR / "user_profiles.json"
+USERS_DIR = BASE_DIR / "users"
+USERS_DIR.mkdir(exist_ok=True)
+
+DEFAULT_PROFILES = {
+    "tamanna": {
+        "id": "tamanna",
+        "name": "Tamanna",
+        "leetcode_user": "__Tamanna",
+        "github_repo": "Tamannamangla/Programming-Abstractions",
+        "is_default": True
+    }
+}
+
+def load_profiles():
+    if PROFILES_FILE.exists():
+        try:
+            with open(PROFILES_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                return data.get('profiles', DEFAULT_PROFILES), data.get('active_profile_id', 'tamanna')
+        except Exception:
+            pass
+    return DEFAULT_PROFILES, 'tamanna'
+
+def save_profiles(profiles, active_id='tamanna'):
+    with open(PROFILES_FILE, 'w', encoding='utf-8') as f:
+        json.dump({'active_profile_id': active_id, 'profiles': profiles}, f, indent=2)
+
+def get_current_profile_id():
+    try:
+        from flask import has_request_context, request
+        if has_request_context():
+            pid = request.args.get('profile') or request.cookies.get('active_profile')
+            if request.is_json and request.json:
+                pid = pid or request.json.get('profile_id')
+            profiles, default_id = load_profiles()
+            if pid and pid in profiles:
+                return pid
+            return default_id
+    except Exception:
+        pass
+    return 'tamanna'
+
+def get_current_profile():
+    profiles, _ = load_profiles()
+    pid = get_current_profile_id()
+    return profiles.get(pid, profiles.get('tamanna', DEFAULT_PROFILES['tamanna']))
+
+def get_store_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    if pid == 'tamanna':
+        return STORE_FILE
+    return USERS_DIR / f"{pid}_problems.json"
+
+def get_classwork_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    if pid == 'tamanna':
+        return CLASSWORK_FILE
+    return USERS_DIR / f"{pid}_classwork.json"
+
+def get_excel_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    if pid == 'tamanna':
+        return EXCEL_FILE
+    return USERS_DIR / f"{pid}_ACCOUNT_CHECKED.xlsx"
+
 def load_all_problems_cache():
     if ALL_PROBLEMS_CACHE_FILE.exists():
         try:
@@ -504,20 +573,41 @@ def clean_lang_name(lang_str):
         return 'TypeScript'
     return l.capitalize()
 
-def load_github_map():
-    if GITHUB_CACHE_FILE.exists():
+def get_profile_github_repo(profile_id=None):
+    if profile_id is None:
+        profile_id = get_current_profile_id()
+    profiles, _ = load_profiles()
+    p = profiles.get(profile_id, {})
+    return p.get('github_repo') or GITHUB_REPO
+
+def get_github_cache_file(profile_id=None):
+    if profile_id is None:
+        profile_id = get_current_profile_id()
+    if profile_id == 'tamanna':
+        return GITHUB_CACHE_FILE
+    return USERS_DIR / f"{profile_id}_github_cache.json"
+
+def load_github_map(profile_id=None):
+    c_file = get_github_cache_file(profile_id)
+    if c_file.exists():
         try:
-            with open(GITHUB_CACHE_FILE, 'r', encoding='utf-8') as f:
+            with open(c_file, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except Exception:
             pass
     return {}
 
-def refresh_github_map():
+def refresh_github_map(profile_id=None):
+    repo = get_profile_github_repo(profile_id)
+    c_file = get_github_cache_file(profile_id)
     try:
         import requests
-        api_url = f"https://api.github.com/repos/{GITHUB_REPO}/git/trees/main?recursive=1"
-        res = requests.get(api_url, headers={"Accept": "application/vnd.github.v3+json"}, timeout=15)
+        api_url = f"https://api.github.com/repos/{repo}/git/trees/main?recursive=1"
+        headers = {"Accept": "application/vnd.github.v3+json", "User-Agent": "Mozilla/5.0"}
+        token = os.environ.get('GITHUB_TOKEN', '').strip()
+        if token:
+            headers['Authorization'] = f"token {token}"
+        res = requests.get(api_url, headers=headers, timeout=15)
         if res.status_code == 200:
             data = res.json()
             all_paths = [item['path'] for item in data.get('tree', []) if item.get('type') == 'tree']
@@ -530,14 +620,14 @@ def refresh_github_map():
                     github_map[slug] = {
                         'number': int(m.group(1)),
                         'folder': top,
-                        'url': f'https://github.com/{GITHUB_REPO}/tree/main/{top}'
+                        'url': f'https://github.com/{repo}/tree/main/{top}'
                     }
-            with open(GITHUB_CACHE_FILE, 'w', encoding='utf-8') as f:
+            with open(c_file, 'w', encoding='utf-8') as f:
                 json.dump(github_map, f, indent=2)
             return github_map
     except Exception as e:
-        print("Error refreshing GitHub tree:", e)
-    return {}
+        print(f"Error refreshing GitHub tree for {repo}:", e)
+    return load_github_map(profile_id)
 
 def load_metadata_cache():
     if META_CACHE_FILE.exists():
@@ -557,10 +647,13 @@ def load_all_solved_leetcode():
             pass
     return []
 
-def load_store():
-    if STORE_FILE.exists():
+def load_store(profile_id=None):
+    if profile_id is None:
+        profile_id = get_current_profile_id()
+    s_file = get_store_file_for(profile_id)
+    if s_file.exists():
         try:
-            with open(STORE_FILE, 'r', encoding='utf-8') as f:
+            with open(s_file, 'r', encoding='utf-8') as f:
                 probs = json.load(f)
                 for p in probs:
                     p.setdefault('starred', False)
@@ -569,17 +662,42 @@ def load_store():
                 return probs
         except Exception:
             pass
+    # If custom user profile without existing store, initialize from default store with clean Remaining status
+    if profile_id != 'tamanna' and STORE_FILE.exists():
+        try:
+            with open(STORE_FILE, 'r', encoding='utf-8') as f:
+                base_probs = json.load(f)
+                user_probs = []
+                for p in base_probs:
+                    cp = dict(p)
+                    cp['status'] = 'Remaining'
+                    cp['account_status'] = 'Remaining'
+                    cp['starred'] = False
+                    cp['notes'] = ''
+                    cp['stuck_reason'] = ''
+                    cp['matched_by'] = ''
+                    user_probs.append(cp)
+                save_store(user_probs, profile_id)
+                return user_probs
+        except Exception:
+            pass
     return []
 
-def save_store(problems):
-    with open(STORE_FILE, 'w', encoding='utf-8') as f:
+def save_store(problems, profile_id=None):
+    if profile_id is None:
+        profile_id = get_current_profile_id()
+    s_file = get_store_file_for(profile_id)
+    with open(s_file, 'w', encoding='utf-8') as f:
         json.dump(problems, f, indent=2)
-    export_to_excel(problems, load_classwork())
+    export_to_excel(problems, load_classwork(profile_id), output_path=get_excel_file_for(profile_id))
 
-def load_classwork():
-    if CLASSWORK_FILE.exists():
+def load_classwork(profile_id=None):
+    if profile_id is None:
+        profile_id = get_current_profile_id()
+    c_file = get_classwork_file_for(profile_id)
+    if c_file.exists():
         try:
-            with open(CLASSWORK_FILE, 'r', encoding='utf-8') as f:
+            with open(c_file, 'r', encoding='utf-8') as f:
                 cw = json.load(f)
                 for p in cw:
                     p.setdefault('starred', False)
@@ -590,10 +708,13 @@ def load_classwork():
             pass
     return []
 
-def save_classwork(classwork_list):
-    with open(CLASSWORK_FILE, 'w', encoding='utf-8') as f:
+def save_classwork(classwork_list, profile_id=None):
+    if profile_id is None:
+        profile_id = get_current_profile_id()
+    c_file = get_classwork_file_for(profile_id)
+    with open(c_file, 'w', encoding='utf-8') as f:
         json.dump(classwork_list, f, indent=2)
-    export_to_excel(load_store(), classwork_list)
+    export_to_excel(load_store(profile_id), classwork_list, output_path=get_excel_file_for(profile_id))
 
 def export_to_excel(problems, classwork=None, output_path=EXCEL_FILE):
     github_map = load_github_map()
@@ -2360,6 +2481,147 @@ HTML_TEMPLATE = """
       font-size: 0.72rem;
       color: var(--text-dim);
     }
+
+    /* Profile Switcher Dropdown */
+    .profile-switcher-container {
+      position: relative;
+    }
+    .profile-switch-btn {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 0.25rem 0.6rem;
+      color: var(--text);
+      font-size: 0.74rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .profile-switch-btn:hover {
+      border-color: var(--accent);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .profile-avatar-pill {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent) 0%, #6366f1 100%);
+      color: #0f172a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.68rem;
+      font-weight: 800;
+    }
+    .profile-arrow {
+      font-size: 0.6rem;
+      color: var(--text-dim);
+    }
+    .profile-dropdown-card {
+      display: none;
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      min-width: 260px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
+      padding: 0.4rem;
+      z-index: 100;
+    }
+    .profile-dropdown-card.active {
+      display: block;
+      animation: fadeIn 0.15s ease;
+    }
+    .dropdown-heading {
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-dim);
+      padding: 0.35rem 0.5rem 0.2rem 0.5rem;
+      font-weight: 700;
+    }
+    .dropdown-profile-row {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.45rem 0.6rem;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .dropdown-profile-row:hover {
+      background: rgba(255, 255, 255, 0.05);
+    }
+    [data-theme="light"] .dropdown-profile-row:hover {
+      background: rgba(0, 0, 0, 0.04);
+    }
+    .dropdown-profile-row.active-profile {
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+    .profile-row-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .dropdown-profile-row.active-profile .profile-row-avatar {
+      background: var(--accent);
+      color: #0f172a;
+    }
+    .profile-row-info {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .profile-row-name {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .profile-row-meta {
+      font-size: 0.68rem;
+      color: var(--text-dim);
+    }
+    .badge-tag {
+      font-size: 0.58rem;
+      text-transform: uppercase;
+      background: rgba(255, 255, 255, 0.08);
+      padding: 0.05rem 0.3rem;
+      border-radius: 3px;
+      color: var(--text-muted);
+    }
+    .profile-check-icon {
+      color: var(--accent);
+      font-weight: 800;
+      font-size: 0.82rem;
+    }
+    .dropdown-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 0.35rem 0;
+    }
+    .profile-add-action {
+      width: 100%;
+      text-align: center;
+      font-size: 0.74rem;
+      padding: 0.4rem 0.5rem;
+      justify-content: center;
+    }
   </style>
 
 </head>
@@ -2372,8 +2634,37 @@ HTML_TEMPLATE = """
         <div class="brand">
           <h1>SyncCenter</h1>
           <div class="brand-meta">
-            <span class="badge-account">Account: <strong>__Tamanna</strong></span>
-            <span class="badge-account">Repo: <a href="https://github.com/{{ github_repo }}" target="_blank">{{ github_repo }} ↗</a></span>
+            <span class="badge-account">Account: <strong>{{ active_profile.leetcode_user }}</strong></span>
+            <span class="badge-account">Repo: <a href="https://github.com/{{ active_profile.github_repo }}" target="_blank">{{ active_profile.github_repo }} ↗</a></span>
+            <div class="profile-switcher-container">
+              <button class="profile-switch-btn" onclick="toggleProfileMenu(event)" title="Switch User or Connect New ID">
+                <span class="profile-avatar-pill">{{ active_profile.name[0] | upper }}</span>
+                <span class="profile-user-text">{{ active_profile.name }}</span>
+                <span class="profile-arrow">▾</span>
+              </button>
+              <div id="profileDropdownMenu" class="profile-dropdown-card">
+                <div class="dropdown-heading">Connected Profiles</div>
+                {% for pid, p in all_profiles.items() %}
+                <div class="dropdown-profile-row {% if pid == active_profile.id %}active-profile{% endif %}" onclick="selectProfile('{{ pid }}')">
+                  <div class="profile-row-avatar">{{ p.name[0] | upper }}</div>
+                  <div class="profile-row-info">
+                    <span class="profile-row-name">
+                      {{ p.name }}
+                      {% if p.is_default %}<span class="badge-tag">Default</span>{% endif %}
+                    </span>
+                    <span class="profile-row-meta">{{ p.leetcode_user }} &bull; {{ p.github_repo.split('/')[-1] if '/' in p.github_repo else p.github_repo }}</span>
+                  </div>
+                  {% if pid == active_profile.id %}
+                  <span class="profile-check-icon">&#10003;</span>
+                  {% endif %}
+                </div>
+                {% endfor %}
+                <div class="dropdown-divider"></div>
+                <button class="btn btn-secondary profile-add-action" onclick="openNewProfileModal()">
+                  + Connect Another LeetCode ID
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -3323,6 +3614,43 @@ HTML_TEMPLATE = """
           <button id="btnRunAutoSync" class="btn btn-primary" onclick="runManualAutoSync()">Run Sync Now</button>
           <button class="btn btn-secondary" onclick="closeAutoSyncModal()">Close</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Connect New User Profile -->
+  <div id="newProfileModal" class="modal-overlay" onclick="closeNewProfileModal(event)">
+    <div class="modal-card" style="width: 480px;" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size: 1.05rem; font-weight: 700;">Connect LeetCode & GitHub Profile</h3>
+          <p style="font-size: 0.76rem; color: var(--text-dim); margin-top: 0.2rem;">
+            Plug in any LeetCode username and GitHub repo to track problems on a private, independent sheet.
+          </p>
+        </div>
+        <button class="btn btn-ghost" style="padding: 0.2rem 0.5rem;" onclick="closeNewProfileModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="margin-bottom: 0.85rem;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Display Name</label>
+          <input type="text" id="newProfName" class="search-input" placeholder="e.g. Alex" style="width: 100%; margin-top: 0.35rem; padding: 0.45rem 0.75rem;">
+        </div>
+        <div style="margin-bottom: 0.85rem;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">LeetCode Username / Handle</label>
+          <input type="text" id="newProfLeetcode" class="search-input" placeholder="e.g. alex_coder" style="width: 100%; margin-top: 0.35rem; padding: 0.45rem 0.75rem;">
+        </div>
+        <div style="margin-bottom: 1rem;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">GitHub Solutions Repo (optional)</label>
+          <input type="text" id="newProfGithub" class="search-input" placeholder="e.g. alex/Programming-Abstractions" style="width: 100%; margin-top: 0.35rem; padding: 0.45rem 0.75rem;">
+          <span style="font-size: 0.7rem; color: var(--text-dim); margin-top: 0.25rem; display: block;">Format: username/repo-name</span>
+        </div>
+        <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: var(--radius-sm); padding: 0.65rem 0.8rem; font-size: 0.74rem; color: var(--text-muted);">
+          A dedicated copy of the 100 DSA Practice Problems will be initialized with 0 solved so you can track your personal progress without affecting other profiles.
+        </div>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+        <button class="btn btn-secondary" onclick="closeNewProfileModal()">Cancel</button>
+        <button class="btn btn-primary" onclick="submitNewProfile()">Create & Switch Profile</button>
       </div>
     </div>
   </div>
@@ -4357,6 +4685,80 @@ HTML_TEMPLATE = """
       }
     }
 
+    // ================= PROFILE SWITCHER =================
+    function toggleProfileMenu(e) {
+      if (e) e.stopPropagation();
+      const menu = document.getElementById('profileDropdownMenu');
+      if (menu) menu.classList.toggle('active');
+    }
+
+    window.addEventListener('click', () => {
+      const menu = document.getElementById('profileDropdownMenu');
+      if (menu) menu.classList.remove('active');
+    });
+
+    async function selectProfile(profileId) {
+      try {
+        const res = await fetch('/api/profiles/switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profile_id: profileId })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Switched profile to ${data.profile.name}`);
+          setTimeout(() => location.reload(), 400);
+        } else {
+          showToast(data.error || 'Failed to switch profile', false);
+        }
+      } catch (err) {
+        showToast('Error switching profile: ' + err, false);
+      }
+    }
+
+    function openNewProfileModal() {
+      const menu = document.getElementById('profileDropdownMenu');
+      if (menu) menu.classList.remove('active');
+      document.getElementById('newProfileModal').classList.add('active');
+    }
+
+    function closeNewProfileModal(e) {
+      if (e && e.target !== e.currentTarget) return;
+      document.getElementById('newProfileModal').classList.remove('active');
+    }
+
+    async function submitNewProfile() {
+      const name = document.getElementById('newProfName').value.trim();
+      const leetcode = document.getElementById('newProfLeetcode').value.trim();
+      const github = document.getElementById('newProfGithub').value.trim();
+
+      if (!name || !leetcode) {
+        showToast('Please enter both your display name and LeetCode handle', false);
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/profiles/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: name,
+            leetcode_user: leetcode,
+            github_repo: github
+          })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Profile created! Welcome, ${data.profile.name}`);
+          setTimeout(() => location.reload(), 500);
+        } else {
+          showToast(data.error || 'Failed to create profile', false);
+        }
+      } catch (err) {
+        showToast('Error creating profile: ' + err, false);
+      }
+    }
+
     function openAutoSyncModal() {
       document.getElementById('autoSyncModal').classList.add('active');
       fetchSyncSettings();
@@ -4636,6 +5038,11 @@ def parse_uploaded_sheet(filepath):
 
 @app.route('/')
 def index():
+    cur_profile = get_current_profile()
+    profiles, _ = load_profiles()
+    active_repo = cur_profile.get('github_repo') or GITHUB_REPO
+    active_user = cur_profile.get('leetcode_user') or '__Tamanna'
+
     sheet_problems = load_store()
     classwork_problems = load_classwork()
     github_map = load_github_map()
@@ -4786,7 +5193,10 @@ def index():
 
     return render_template_string(
         HTML_TEMPLATE,
-        github_repo=GITHUB_REPO,
+        github_repo=active_repo,
+        leetcode_user=active_user,
+        active_profile=cur_profile,
+        all_profiles=profiles,
         sheet_problems=sheet_problems,
         topics=sorted(list(topic_stats.keys())),
         topic_breakdowns=topic_breakdowns,
@@ -4815,6 +5225,58 @@ def index():
         sync_settings=load_sync_settings(),
         has_github_token=bool(os.environ.get('GITHUB_TOKEN'))
     )
+
+@app.route('/api/profiles', methods=['GET'])
+def api_get_profiles():
+    profiles, active_id = load_profiles()
+    cur_id = get_current_profile_id()
+    return jsonify({
+        'success': True,
+        'active_id': cur_id,
+        'profiles': profiles
+    })
+
+@app.route('/api/profiles/switch', methods=['POST'])
+def api_switch_profile():
+    data = request.json or {}
+    pid = data.get('profile_id', '').strip()
+    profiles, _ = load_profiles()
+    if pid not in profiles:
+        return jsonify({'success': False, 'error': f'Profile {pid} not found'}), 404
+    save_profiles(profiles, active_id=pid)
+    resp = jsonify({'success': True, 'active_id': pid, 'profile': profiles[pid]})
+    resp.set_cookie('active_profile', pid, max_age=30*24*3600, path='/')
+    return resp
+
+@app.route('/api/profiles/create', methods=['POST'])
+def api_create_profile():
+    data = request.json or {}
+    name = data.get('name', '').strip()
+    leetcode_user = data.get('leetcode_user', '').strip()
+    github_repo = data.get('github_repo', '').strip()
+
+    if not name or not leetcode_user:
+        return jsonify({'success': False, 'error': 'Name and LeetCode username are required'}), 400
+
+    pid = re.sub(r'[^a-zA-Z0-9_-]', '', name.lower().replace(' ', '_')) or f"user_{int(time.time())}"
+    profiles, _ = load_profiles()
+    
+    profiles[pid] = {
+        'id': pid,
+        'name': name,
+        'leetcode_user': leetcode_user,
+        'github_repo': github_repo or f"{leetcode_user}/Programming-Abstractions",
+        'is_default': False,
+        'created_at': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    }
+    save_profiles(profiles, active_id=pid)
+    
+    # Initialize sheet for the user
+    load_store(pid)
+
+    resp = jsonify({'success': True, 'active_id': pid, 'profile': profiles[pid]})
+    resp.set_cookie('active_profile', pid, max_age=30*24*3600, path='/')
+    return resp
 
 @app.route('/api/toggle_status', methods=['POST'])
 def api_toggle_status():
