@@ -16,6 +16,16 @@ from openpyxl.utils import get_column_letter
 from collections import Counter
 import leetcode_sheet_checker as checker
 from leetcode_fetcher import fetch_problem_details
+from fetchers.codeforces import fetch_cf_problem_details, fetch_cf_user_data, generate_cf_ladder
+from fetchers.gfg import fetch_gfg_problem_details, fetch_gfg_user_data
+from services.github_sync import (
+    LANG_CONFIG,
+    normalize_lang_key,
+    build_folder_name,
+    generate_multi_lang_files,
+    refresh_platform_github_map,
+    commit_platform_problem_to_github,
+)
 
 app = Flask(__name__)
 
@@ -82,6 +92,11 @@ DEFAULT_PROFILES = {
         "name": "Tamanna",
         "leetcode_user": "__Tamanna",
         "github_repo": "Tamannamangla/Programming-Abstractions",
+        "codeforces_handle": "Tamanna__",
+        "cf_github_repo": "",
+        "gfg_handle": "manglasts6e8",
+        "gfg_github_repo": "",
+        "default_language": "java",
         "is_default": True,
         "is_admin": True,
         "created_at": "2026-11-28 00:00:00"
@@ -91,11 +106,55 @@ DEFAULT_PROFILES = {
         "name": "Guest Practice",
         "leetcode_user": "guest_coder",
         "github_repo": "guest/practice-solutions",
+        "codeforces_handle": "",
+        "cf_github_repo": "",
+        "gfg_handle": "",
+        "gfg_github_repo": "",
+        "default_language": "java",
         "is_default": False,
         "is_admin": False,
         "created_at": "2026-11-28 00:00:00"
     }
 }
+
+def _normalize_profile_fields(prof):
+    prof.setdefault('email', '')
+    prof.setdefault('bio', '')
+    prof.setdefault('google_sub', '')
+    prof.setdefault('profile_pin_hash', '')
+    prof.setdefault('leetcode_user', '')
+    prof.setdefault('github_repo', '')
+    prof.setdefault('codeforces_handle', '')
+    prof.setdefault('cf_github_repo', '')
+    prof.setdefault('gfg_handle', '')
+    prof.setdefault('gfg_github_repo', '')
+    prof.setdefault('default_language', 'java')
+    return prof
+
+def hash_profile_pin(pin):
+    pin_str = str(pin or '').strip()
+    if not pin_str:
+        return ''
+    salt = os.urandom(16).hex()
+    dk = hashlib.pbkdf2_hmac('sha256', pin_str.encode('utf-8'), salt.encode('utf-8'), 100000).hex()
+    return f"{salt}${dk}"
+
+def verify_profile_pin(pin, stored_hash):
+    if not stored_hash or '$' not in stored_hash:
+        return False
+    salt, dk_stored = stored_hash.split('$', 1)
+    dk_check = hashlib.pbkdf2_hmac('sha256', str(pin or '').strip().encode('utf-8'), salt.encode('utf-8'), 100000).hex()
+    return hmac.compare_digest(dk_check, dk_stored)
+
+def _cleanup_profile_files(pid):
+    if pid in ('tamanna', 'guest'):
+        return
+    for f_path in USERS_DIR.glob(f"{pid}_*"):
+        try:
+            if f_path.is_file():
+                f_path.unlink()
+        except Exception:
+            pass
 
 def load_profiles():
     if PROFILES_FILE.exists():
@@ -105,7 +164,9 @@ def load_profiles():
                 profs = data.get('profiles', DEFAULT_PROFILES)
                 for k, v in DEFAULT_PROFILES.items():
                     if k not in profs:
-                        profs[k] = v
+                        profs[k] = dict(v)
+                for k in list(profs.keys()):
+                    _normalize_profile_fields(profs[k])
                 return profs, data.get('active_profile_id', 'tamanna')
         except Exception:
             pass
@@ -198,6 +259,111 @@ def get_excel_file_for(pid=None):
         return EXCEL_FILE
     return USERS_DIR / f"{pid}_ACCOUNT_CHECKED.xlsx"
 
+def get_lc_all_solved_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    if pid == 'tamanna':
+        return ALL_SOLVED_FILE
+    return USERS_DIR / f"{pid}_lc_all_solved.json"
+
+def get_submissions_cache_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    if pid == 'tamanna':
+        return SUBMISSIONS_CACHE_FILE
+    return USERS_DIR / f"{pid}_submissions_cache.json"
+
+def get_cf_queue_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    return USERS_DIR / f"{pid}_cf_queue.json"
+
+def get_cf_solved_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    return USERS_DIR / f"{pid}_cf_solved.json"
+
+def get_cf_info_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    return USERS_DIR / f"{pid}_cf_info.json"
+
+def get_gfg_queue_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    return USERS_DIR / f"{pid}_gfg_queue.json"
+
+def get_gfg_solved_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    return USERS_DIR / f"{pid}_gfg_solved.json"
+
+def get_gfg_info_file_for(pid=None):
+    if pid is None:
+        pid = get_current_profile_id()
+    return USERS_DIR / f"{pid}_gfg_info.json"
+
+def _read_json_safe(path, default):
+    if path.exists():
+        try:
+            with open(path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return default
+
+def _write_json_safe(path, data):
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2)
+
+def load_cf_queue(pid=None):
+    items = _read_json_safe(get_cf_queue_file_for(pid), [])
+    for it in items:
+        it.setdefault('starred', False)
+        it.setdefault('notes', '')
+        it.setdefault('stuck_reason', '')
+        it.setdefault('account_status', 'Remaining')
+    return items
+
+def save_cf_queue(items, pid=None):
+    _write_json_safe(get_cf_queue_file_for(pid), items)
+
+def load_cf_solved(pid=None):
+    return _read_json_safe(get_cf_solved_file_for(pid), [])
+
+def save_cf_solved(items, pid=None):
+    _write_json_safe(get_cf_solved_file_for(pid), items)
+
+def load_cf_info(pid=None):
+    return _read_json_safe(get_cf_info_file_for(pid), {})
+
+def save_cf_info(info, pid=None):
+    _write_json_safe(get_cf_info_file_for(pid), info)
+
+def load_gfg_queue(pid=None):
+    items = _read_json_safe(get_gfg_queue_file_for(pid), [])
+    for it in items:
+        it.setdefault('starred', False)
+        it.setdefault('notes', '')
+        it.setdefault('stuck_reason', '')
+        it.setdefault('account_status', 'Remaining')
+    return items
+
+def save_gfg_queue(items, pid=None):
+    _write_json_safe(get_gfg_queue_file_for(pid), items)
+
+def load_gfg_solved(pid=None):
+    return _read_json_safe(get_gfg_solved_file_for(pid), [])
+
+def save_gfg_solved(items, pid=None):
+    _write_json_safe(get_gfg_solved_file_for(pid), items)
+
+def load_gfg_info(pid=None):
+    return _read_json_safe(get_gfg_info_file_for(pid), {})
+
+def save_gfg_info(info, pid=None):
+    _write_json_safe(get_gfg_info_file_for(pid), info)
+
 def load_all_problems_cache():
     if ALL_PROBLEMS_CACHE_FILE.exists():
         try:
@@ -249,14 +415,24 @@ def update_env_variable(key, value):
         f.writelines(new_lines)
     os.environ[key] = value
 
-def get_heatmap_data():
-    all_solved = load_all_solved_leetcode()
+def get_heatmap_data(platform_filter='combined', pid=None):
     date_counts = {}
-    for it in all_solved:
-        ts = it.get('timestamp')
-        if ts:
-            d = datetime.datetime.fromtimestamp(ts).date()
-            date_counts[d] = date_counts.get(d, 0) + 1
+
+    if platform_filter in ('combined', 'lc'):
+        lc_solved = load_all_solved_leetcode(pid)
+        for it in lc_solved:
+            ts = it.get('timestamp')
+            if ts:
+                d = datetime.datetime.fromtimestamp(ts).date()
+                date_counts[d] = date_counts.get(d, 0) + 1
+
+    if platform_filter in ('combined', 'cf'):
+        cf_solved = load_cf_solved(pid)
+        for it in cf_solved:
+            ts = it.get('timestamp')
+            if ts:
+                d = datetime.datetime.fromtimestamp(ts).date()
+                date_counts[d] = date_counts.get(d, 0) + 1
 
     today = datetime.date.today()
 
@@ -442,7 +618,7 @@ def generate_problem_files(slug, title, topic, difficulty):
 
     return folder_name, readme, java_code
 
-def commit_problem_to_github(slug, title, topic, difficulty, token=None, repo=None):
+def commit_problem_to_github(slug, title, topic, difficulty, token=None, repo=None, lang=None):
     if not token:
         token = get_profile_github_token()
     if not token:
@@ -451,55 +627,42 @@ def commit_problem_to_github(slug, title, topic, difficulty, token=None, repo=No
     if not repo:
         repo = get_profile_github_repo()
 
-    folder_name, readme_content, java_content = generate_problem_files(slug, title, topic, difficulty)
+    if not lang:
+        cur = get_current_profile()
+        lang = cur.get('default_language', 'java')
 
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github.v3+json",
-        "User-Agent": "LeetCode-Sync-Center"
-    }
+    details, _ = fetch_problem_details(slug)
+    all_cache = load_all_problems_cache()
+    slug_to_id = {v['slug']: int(v['id']) for v in all_cache.values() if 'slug' in v and 'id' in v}
+    num = (details.get('number') if details else None) or slug_to_id.get(slug) or 1
+    tags_str = ", ".join(details.get('tags', [])) if (details and details.get('tags')) else (topic or 'Algorithms')
+    desc_html = details.get('content', '') if details else ''
+    desc_clean = re.sub(r'</?(p|div|ul|ol|li)[^>]*>', '\n', desc_html)
+    desc_clean = re.sub(r'<code>(.*?)</code>', r'`\1`', desc_clean)
+    desc_clean = re.sub(r'<strong>(.*?)</strong>', r'**\1**', desc_clean)
+    desc_clean = re.sub(r'<em>(.*?)</em>', r'*\1*', desc_clean)
+    desc_clean = re.sub(r'&nbsp;', ' ', desc_clean)
+    desc_clean = re.sub(r'&lt;', '<', desc_clean)
+    desc_clean = re.sub(r'&gt;', '>', desc_clean)
+    desc_clean = re.sub(r'&amp;', '&', desc_clean)
+    desc_clean = re.sub(r'\n{3,}', '\n\n', desc_clean).strip()
 
-    files = [
-        (f"{folder_name}/README.md", readme_content, f"Add description for {folder_name}"),
-        (f"{folder_name}/{folder_name}.java", java_content, f"Add solution file for {folder_name}")
-    ]
-
-    import requests, base64
-    for file_path, file_content, commit_msg in files:
-        url = f"https://api.github.com/repos/{repo}/contents/{file_path}"
-        try:
-            get_res = requests.get(url, headers=headers, timeout=10)
-            sha = get_res.json().get('sha') if get_res.status_code == 200 else None
-        except Exception:
-            sha = None
-
-        payload = {
-            "message": commit_msg,
-            "content": base64.b64encode(file_content.encode('utf-8')).decode('utf-8'),
-            "branch": "main"
-        }
-        if sha:
-            payload["sha"] = sha
-
-        try:
-            put_res = requests.put(url, json=payload, headers=headers, timeout=15)
-            if put_res.status_code not in (200, 201):
-                err_msg = put_res.json().get('message', put_res.text) if 'application/json' in put_res.headers.get('content-type', '') else put_res.text
-                return False, f"GitHub commit failed for {file_path}: {err_msg}"
-        except Exception as e:
-            return False, f"GitHub API network error: {str(e)}"
-
-    gh_map = load_github_map()
-    gh_map[slug] = {
-        'number': int(folder_name.split('-')[0]),
-        'folder': folder_name,
-        'url': f"https://github.com/{repo}/tree/main/{folder_name}"
-    }
-    c_file = get_github_cache_file()
-    with open(c_file, 'w', encoding='utf-8') as f:
-        json.dump(gh_map, f, indent=2)
-
-    return True, f"Committed {folder_name} to {repo}"
+    succ, msg, _, _ = commit_platform_problem_to_github(
+        platform='lc',
+        identifier=str(num),
+        slug=slug,
+        title=title,
+        topic=tags_str,
+        difficulty=difficulty or 'Medium',
+        link=f"https://leetcode.com/problems/{slug}/",
+        token=token,
+        repo=repo,
+        lang=lang,
+        desc_text=desc_clean,
+    )
+    if succ:
+        refresh_platform_github_map_for('lc')
+    return succ, msg
 
 def perform_full_sync(source='Scheduler'):
     settings = load_sync_settings()
@@ -598,18 +761,20 @@ def auto_sync_worker():
 threading.Thread(target=auto_sync_worker, daemon=True).start()
 
 
-def load_cached_submissions():
-    if SUBMISSIONS_CACHE_FILE.exists():
+def load_cached_submissions(profile_id=None):
+    s_file = get_submissions_cache_file_for(profile_id)
+    if s_file.exists():
         try:
-            with open(SUBMISSIONS_CACHE_FILE, 'r', encoding='utf-8') as f:
+            with open(s_file, 'r', encoding='utf-8') as f:
                 data = json.load(f)
                 return set(data.get('slugs', [])), set(data.get('titles', [])), data.get('total', 0)
         except Exception:
             pass
     return set(), set(), 0
 
-def save_cached_submissions(slugs, titles, total):
-    with open(SUBMISSIONS_CACHE_FILE, 'w', encoding='utf-8') as f:
+def save_cached_submissions(slugs, titles, total, profile_id=None):
+    s_file = get_submissions_cache_file_for(profile_id)
+    with open(s_file, 'w', encoding='utf-8') as f:
         json.dump({'slugs': list(slugs), 'titles': list(titles), 'total': total}, f, indent=2)
 
 def normalize_topic(topic_str):
@@ -691,56 +856,47 @@ def get_profile_github_repo(profile_id=None):
         profile_id = get_current_profile_id()
     profiles, _ = load_profiles()
     p = profiles.get(profile_id, {})
-    return p.get('github_repo') or GITHUB_REPO
+    return p.get('github_repo') or (GITHUB_REPO if profile_id == 'tamanna' else '')
 
-def get_github_cache_file(profile_id=None):
+def get_platform_github_repo(platform='lc', profile_id=None):
     if profile_id is None:
         profile_id = get_current_profile_id()
+    profiles, _ = load_profiles()
+    p = profiles.get(profile_id, {})
+    if platform == 'cf':
+        return p.get('cf_github_repo', '').strip()
+    if platform == 'gfg':
+        return p.get('gfg_github_repo', '').strip()
+    return p.get('github_repo') or (GITHUB_REPO if profile_id == 'tamanna' else '')
+
+def get_github_cache_file(profile_id=None, platform='lc'):
+    if profile_id is None:
+        profile_id = get_current_profile_id()
+    if platform == 'cf':
+        return USERS_DIR / f"{profile_id}_cf_github_cache.json"
+    if platform == 'gfg':
+        return USERS_DIR / f"{profile_id}_gfg_github_cache.json"
     if profile_id == 'tamanna':
         return GITHUB_CACHE_FILE
     return USERS_DIR / f"{profile_id}_github_cache.json"
 
+def load_platform_github_map(platform='lc', profile_id=None):
+    c_file = get_github_cache_file(profile_id, platform=platform)
+    return _read_json_safe(c_file, {})
+
 def load_github_map(profile_id=None):
-    c_file = get_github_cache_file(profile_id)
-    if c_file.exists():
-        try:
-            with open(c_file, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
+    return load_platform_github_map('lc', profile_id)
+
+def refresh_platform_github_map_for(platform='lc', profile_id=None):
+    if profile_id is None:
+        profile_id = get_current_profile_id()
+    repo = get_platform_github_repo(platform, profile_id)
+    c_file = get_github_cache_file(profile_id, platform=platform)
+    token = get_profile_github_token(profile_id)
+    return refresh_platform_github_map(repo, c_file, platform=platform, token=token)
 
 def refresh_github_map(profile_id=None):
-    repo = get_profile_github_repo(profile_id)
-    c_file = get_github_cache_file(profile_id)
-    try:
-        import requests
-        api_url = f"https://api.github.com/repos/{repo}/git/trees/main?recursive=1"
-        headers = {"Accept": "application/vnd.github.v3+json", "User-Agent": "Mozilla/5.0"}
-        token = os.environ.get('GITHUB_TOKEN', '').strip()
-        if token:
-            headers['Authorization'] = f"token {token}"
-        res = requests.get(api_url, headers=headers, timeout=15)
-        if res.status_code == 200:
-            data = res.json()
-            all_paths = [item['path'] for item in data.get('tree', []) if item.get('type') == 'tree']
-            github_map = {}
-            for path in all_paths:
-                top = path.split('/')[0]
-                m = re.match(r'^(\d+)-(.*)', top)
-                if m:
-                    slug = m.group(2).lower()
-                    github_map[slug] = {
-                        'number': int(m.group(1)),
-                        'folder': top,
-                        'url': f'https://github.com/{repo}/tree/main/{top}'
-                    }
-            with open(c_file, 'w', encoding='utf-8') as f:
-                json.dump(github_map, f, indent=2)
-            return github_map
-    except Exception as e:
-        print(f"Error refreshing GitHub tree for {repo}:", e)
-    return load_github_map(profile_id)
+    return refresh_platform_github_map_for('lc', profile_id)
 
 def load_metadata_cache():
     if META_CACHE_FILE.exists():
@@ -751,10 +907,11 @@ def load_metadata_cache():
             pass
     return {}
 
-def load_all_solved_leetcode():
-    if ALL_SOLVED_FILE.exists():
+def load_all_solved_leetcode(profile_id=None):
+    f_path = get_lc_all_solved_file_for(profile_id)
+    if f_path.exists():
         try:
-            with open(ALL_SOLVED_FILE, 'r', encoding='utf-8') as f:
+            with open(f_path, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except Exception:
             pass
@@ -3153,6 +3310,187 @@ HTML_TEMPLATE = """
       padding: 0.4rem 0.5rem;
       justify-content: center;
     }
+
+    /* ================= MULTI-PLATFORM OVERVIEW & SUB-NAV ================= */
+    .platform-overview-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 1rem;
+      margin-bottom: 1.25rem;
+    }
+    .platform-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 1.15rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+      transition: var(--transition);
+    }
+    .platform-card:hover {
+      border-color: var(--primary);
+      transform: translateY(-2px);
+    }
+    .platform-card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.5rem;
+    }
+    .platform-card-title {
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+    .platform-card-handle {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+    .platform-card-repo {
+      font-size: 0.74rem;
+      color: var(--text-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .platform-card-repo a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+    .platform-card-repo a:hover { text-decoration: underline; }
+    .platform-card-stats {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-top: 0.2rem;
+    }
+    .platform-card-big {
+      font-size: 1.7rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      color: var(--text);
+    }
+    .platform-card-sub {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+    }
+    .platform-bar-track {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--card-sub);
+      overflow: hidden;
+    }
+    .platform-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.4s ease;
+    }
+    .platform-card-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+      margin-top: 0.25rem;
+      padding-top: 0.65rem;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .sub-view-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-bottom: 1.15rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 0.6rem 0.9rem;
+    }
+    .sub-tabs {
+      display: flex;
+      gap: 0.35rem;
+      flex-wrap: wrap;
+    }
+    .sub-tab-btn {
+      padding: 0.38rem 0.85rem;
+      border-radius: var(--radius-sm);
+      font-size: 0.8rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      transition: var(--transition);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-family: var(--font-sans);
+    }
+    .sub-tab-btn:hover { color: var(--text); background: var(--card-sub); }
+    .sub-tab-btn.active {
+      background: var(--primary-subtle);
+      color: var(--primary);
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+    .cf-rating-pill {
+      padding: 0.2rem 0.55rem;
+      border-radius: var(--radius-sm);
+      font-size: 0.75rem;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      display: inline-block;
+    }
+    .cf-r-gray { background: rgba(148, 163, 184, 0.14); color: #94a3b8; }
+    .cf-r-green { background: var(--success-subtle); color: var(--success); }
+    .cf-r-cyan { background: rgba(6, 182, 212, 0.15); color: #22d3ee; }
+    .cf-r-blue { background: var(--primary-subtle); color: var(--primary); }
+    .cf-r-violet { background: var(--purple-subtle); color: var(--purple); }
+    .cf-r-orange { background: var(--warning-subtle); color: var(--warning); }
+    .ladder-builder-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      margin-top: 0.75rem;
+      padding-top: 0.75rem;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .vel-source-pills {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+    .vel-source-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.25rem 0.6rem;
+      border-radius: 4px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+    }
+    .vel-source-btn.active {
+      background: var(--primary);
+      color: #fff;
+    }
+    @media (max-width: 1023px) {
+      .platform-overview-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 767px) {
+      .sub-view-bar { flex-direction: column; align-items: stretch; }
+      .ladder-builder-row { flex-direction: column; align-items: stretch; }
+    }
   </style>
 
 </head>
@@ -3165,8 +3503,14 @@ HTML_TEMPLATE = """
         <div class="brand">
           <h1>SyncCenter</h1>
           <div class="brand-meta">
-            <span class="badge-account">Account: <strong>{{ active_profile.leetcode_user }}</strong></span>
-            <span class="badge-account">Repo: <a href="https://github.com/{{ active_profile.github_repo }}" target="_blank">{{ active_profile.github_repo }} ↗</a></span>
+            <span class="badge-account">LC: <strong>{{ active_profile.leetcode_user or 'None' }}</strong></span>
+            {% if cf_handle %}
+            <span class="badge-account">CF: <strong>{{ cf_handle }}</strong></span>
+            {% endif %}
+            {% if gfg_handle %}
+            <span class="badge-account">GFG: <strong>{{ gfg_handle }}</strong></span>
+            {% endif %}
+            <span class="badge-account">Lang: <strong>{{ lang_config[default_language].label }}</strong></span>
             {% if is_admin %}
             <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: var(--success); border: 1px solid rgba(16, 185, 129, 0.35); font-size: 0.68rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 999px;">Admin Verified</span>
             {% endif %}
@@ -3202,31 +3546,42 @@ HTML_TEMPLATE = """
                   View All Users ({{ total_profiles_count }})
                 </button>
                 <button class="btn btn-secondary profile-add-action" style="margin-bottom: 0.35rem;" onclick="openProfileSettingsModal()">
-                  Profile & Auth Settings
+                  Manage Account &amp; Gmail
                 </button>
                 <button class="btn btn-ghost profile-add-action" style="margin-bottom: 0.35rem;" onclick="openNewProfileModal()">
-                  + Connect Another ID
+                  + Create New Profile
+                </button>
+                <button class="btn btn-ghost profile-add-action" style="margin-bottom: 0.35rem;" onclick="openRestoreProfileModal()">
+                  Sign In / Restore by Gmail
                 </button>
                 <button class="btn btn-ghost profile-add-action" style="color: var(--danger);" onclick="lockAdminMode()">
                   Lock Admin Mode
                 </button>
                 {% else %}
-                <div class="dropdown-heading">My Profile</div>
+                <div class="dropdown-heading">My Account</div>
                 <div class="dropdown-profile-row active-profile">
                   <div class="profile-row-avatar">{{ active_profile.name[0] | upper }}</div>
                   <div class="profile-row-info">
                     <span class="profile-row-name">{{ active_profile.name }}</span>
-                    <span class="profile-row-meta">{{ active_profile.leetcode_user }}</span>
+                    <span class="profile-row-meta">{{ active_profile.email or active_profile.leetcode_user }}</span>
                   </div>
                   <span class="profile-check-icon">&#10003;</span>
                 </div>
                 <div class="dropdown-divider"></div>
                 <button class="btn btn-secondary profile-add-action" style="margin-bottom: 0.35rem;" onclick="openProfileSettingsModal()">
-                  My Profile & Credentials
+                  Manage Account &amp; Gmail
                 </button>
                 <button class="btn btn-ghost profile-add-action" style="margin-bottom: 0.35rem;" onclick="openNewProfileModal()">
                   + Create New Profile
                 </button>
+                <button class="btn btn-ghost profile-add-action" style="margin-bottom: 0.35rem;" onclick="openRestoreProfileModal()">
+                  Sign In / Restore by Gmail
+                </button>
+                {% if active_profile.id != 'guest' %}
+                <button class="btn btn-ghost profile-add-action" style="margin-bottom: 0.35rem; color: var(--warning);" onclick="logoutToGuest()">
+                  Sign Out to Guest
+                </button>
+                {% endif %}
                 <button class="btn btn-ghost profile-add-action" style="color: var(--accent);" onclick="openAdminUnlockModal()">
                   Admin Master Login
                 </button>
@@ -3238,10 +3593,8 @@ HTML_TEMPLATE = """
       </div>
       <div class="header-actions">
         <button id="themeBtn" class="theme-toggle-btn" onclick="toggleTheme()" title="Toggle theme">Theme</button>
-        <button class="btn btn-secondary" onclick="pickRandomProblem()" title="Pick random unsolved question from sheet">Random Pick</button>
-        <button class="btn btn-secondary" onclick="toggleUploadZone()">Upload Sheet</button>
+        <button id="syncAllBtn" class="btn btn-secondary" onclick="syncAllPlatforms()" title="Sync LeetCode, Codeforces, GeeksforGeeks, and GitHub repos">Sync All</button>
         <button id="ghSyncBtn" class="btn btn-secondary" onclick="syncGithub()">Sync GitHub</button>
-        <button id="resyncBtn" class="btn btn-secondary" onclick="resyncLeetCode()">Sync LeetCode</button>
         <button class="btn btn-secondary" onclick="openAutoSyncModal()" title="Auto-Sync Webhook and Midnight Cron Settings">
           <span class="status-indicator-dot {% if sync_settings.auto_sync_enabled %}active{% endif %}" id="autoSyncDot"></span>
           Auto-Sync
@@ -3250,22 +3603,25 @@ HTML_TEMPLATE = """
       </div>
     </header>
 
-    <!-- Linear-style Navigation & Auxiliary Tools -->
+    <!-- Unified Platform Switcher Bar -->
     <nav class="view-switcher-bar">
       <div class="view-switcher">
-        <button class="view-btn active" id="viewSheetBtn" onclick="switchView('sheet')">
-          Practice Sheet <span class="pill-count" id="totalSheetCount">{{ total_problems }}</span>
+        <button class="view-btn active" id="platOverviewBtn" onclick="switchPlatform('overview')">
+          Overview
         </button>
-        <button class="view-btn" id="viewClassworkBtn" onclick="switchView('classwork')">
-          Classwork & Assignments <span class="pill-count" id="totalClassworkCount">{{ classwork_problems|length }}</span>
+        <button class="view-btn" id="platLeetcodeBtn" onclick="switchPlatform('leetcode')">
+          LeetCode <span class="pill-count">{{ all_solved|length }}</span>
         </button>
-        <button class="view-btn" id="viewAllSolvedBtn" onclick="switchView('all_solved')">
-          All Solved on LeetCode <span class="pill-count">{{ all_solved|length }}</span>
+        <button class="view-btn" id="platCodeforcesBtn" onclick="switchPlatform('codeforces')">
+          Codeforces <span class="pill-count" id="platCfCount">{{ cf_solved|length }}</span>
+        </button>
+        <button class="view-btn" id="platGfgBtn" onclick="switchPlatform('gfg')">
+          GeeksforGeeks <span class="pill-count" id="platGfgCount">{{ gfg_solved|length }}</span>
         </button>
       </div>
       <div class="right-tools">
-        <button class="btn btn-ghost" onclick="toggleAnalytics()" id="analyticsToggleBtn">
-          Topic Analytics
+        <button class="btn btn-ghost" onclick="openProfileSettingsModal()">
+          Profile &amp; Repos
         </button>
         <a href="/export_markdown" class="btn btn-ghost" title="Export as GitHub README Markdown Checklist">
           Export Markdown
@@ -3273,14 +3629,115 @@ HTML_TEMPLATE = """
       </div>
     </nav>
 
-    <!-- ================= PRACTICE VELOCITY & CADENCE HUB ================= -->
-    <section class="activity-section">
+    <!-- ================= PLATFORM 0: UNIFIED PROFILE OVERVIEW DASHBOARD ================= -->
+    <section id="platformOverview">
+      <div class="platform-overview-grid">
+        <!-- Card 1: LeetCode -->
+        <div class="platform-card">
+          <div class="platform-card-top">
+            <div>
+              <div class="platform-card-title">
+                LeetCode
+                <span class="badge badge-solved" style="font-size: 0.68rem;">{{ "%.0f"|format((sheet_solved / total_problems * 100) if total_problems else 0) }}% Sheet</span>
+              </div>
+              <div class="platform-card-handle">@{{ active_profile.leetcode_user or 'Not set' }}</div>
+            </div>
+            <button class="btn btn-secondary" style="padding: 0.28rem 0.6rem; font-size: 0.74rem;" onclick="resyncLeetCode()">Sync</button>
+          </div>
+          <div class="platform-card-repo">
+            Repo: {% if github_repo %}<a href="https://github.com/{{ github_repo }}" target="_blank">{{ github_repo }} ↗</a>{% else %}Not configured{% endif %}
+          </div>
+          <div class="platform-card-stats">
+            <div class="platform-card-big">{{ all_solved|length }} <span style="font-size: 0.85rem; font-weight: 500; color: var(--text-muted);">Solved</span></div>
+            <div class="platform-card-sub">Sheet: <strong>{{ sheet_solved }}/{{ total_problems }}</strong></div>
+          </div>
+          <div class="platform-bar-track">
+            <div class="platform-bar-fill" style="width: {{ (sheet_solved / total_problems * 100) if total_problems else 0 }}%; background: var(--success);"></div>
+          </div>
+          <div class="platform-card-actions">
+            <span style="font-size: 0.74rem; color: var(--text-dim);">Classwork: {{ cw_solved }}/{{ classwork_problems|length }} &bull; Repo: {{ all_solved_gh_synced }}</span>
+            <button class="btn btn-ghost" style="padding: 0.25rem 0.55rem; font-size: 0.76rem; color: var(--primary);" onclick="switchPlatform('leetcode')">Open &rarr;</button>
+          </div>
+        </div>
+
+        <!-- Card 2: Codeforces -->
+        <div class="platform-card">
+          <div class="platform-card-top">
+            <div>
+              <div class="platform-card-title">
+                Codeforces
+                {% if cf_info.rating %}
+                <span class="badge" style="background: var(--primary-subtle); color: var(--primary); font-size: 0.68rem;">{{ cf_info.rank or 'Rated' }} &bull; {{ cf_info.rating }}</span>
+                {% else %}
+                <span class="badge badge-remaining" style="font-size: 0.68rem;">{{ 'Unrated' if cf_handle else 'Setup Handle' }}</span>
+                {% endif %}
+              </div>
+              <div class="platform-card-handle">{{ '@' + cf_handle if cf_handle else 'Handle not set' }}</div>
+            </div>
+            <button class="btn btn-secondary" style="padding: 0.28rem 0.6rem; font-size: 0.74rem;" onclick="syncCodeforces()">Sync</button>
+          </div>
+          <div class="platform-card-repo">
+            Repo: {% if cf_github_repo %}<a href="https://github.com/{{ cf_github_repo }}" target="_blank">{{ cf_github_repo }} ↗</a>{% else %}<a href="javascript:void(0)" onclick="openProfileSettingsModal()">Configure new CF repo &rarr;</a>{% endif %}
+          </div>
+          <div class="platform-card-stats">
+            <div class="platform-card-big">{{ cf_solved|length }} <span style="font-size: 0.85rem; font-weight: 500; color: var(--text-muted);">Solved</span></div>
+            <div class="platform-card-sub">Max Rating: <strong>{{ cf_info.max_rating or '-' }}</strong></div>
+          </div>
+          <div class="platform-bar-track">
+            <div class="platform-bar-fill" style="width: {{ ((cf_solved_gh_synced / cf_solved|length) * 100) if cf_solved|length else 0 }}%; background: var(--primary);"></div>
+          </div>
+          <div class="platform-card-actions">
+            <span style="font-size: 0.74rem; color: var(--text-dim);">Queue: {{ cf_queue_solved }}/{{ cf_queue|length }} &bull; Repo: {{ cf_solved_gh_synced }}</span>
+            <button class="btn btn-ghost" style="padding: 0.25rem 0.55rem; font-size: 0.76rem; color: var(--primary);" onclick="switchPlatform('codeforces')">Open &rarr;</button>
+          </div>
+        </div>
+
+        <!-- Card 3: GeeksforGeeks -->
+        <div class="platform-card">
+          <div class="platform-card-top">
+            <div>
+              <div class="platform-card-title">
+                GeeksforGeeks
+                {% if gfg_info.coding_score %}
+                <span class="badge badge-solved" style="font-size: 0.68rem;">Score {{ gfg_info.coding_score }}</span>
+                {% else %}
+                <span class="badge badge-remaining" style="font-size: 0.68rem;">{{ 'Ready' if gfg_handle else 'Setup Handle' }}</span>
+                {% endif %}
+              </div>
+              <div class="platform-card-handle">{{ '@' + gfg_handle if gfg_handle else 'Handle not set' }}</div>
+            </div>
+            <button class="btn btn-secondary" style="padding: 0.28rem 0.6rem; font-size: 0.74rem;" onclick="syncGfg()">Sync</button>
+          </div>
+          <div class="platform-card-repo">
+            Repo: {% if gfg_github_repo %}<a href="https://github.com/{{ gfg_github_repo }}" target="_blank">{{ gfg_github_repo }} ↗</a>{% else %}<a href="javascript:void(0)" onclick="openProfileSettingsModal()">Configure new GFG repo &rarr;</a>{% endif %}
+          </div>
+          <div class="platform-card-stats">
+            <div class="platform-card-big">{{ gfg_solved|length }} <span style="font-size: 0.85rem; font-weight: 500; color: var(--text-muted);">Solved</span></div>
+            <div class="platform-card-sub">E:{{ gfg_diff_counts.Easy }} M:{{ gfg_diff_counts.Medium }} H:{{ gfg_diff_counts.Hard }}</div>
+          </div>
+          <div class="platform-bar-track">
+            <div class="platform-bar-fill" style="width: {{ ((gfg_solved_gh_synced / gfg_solved|length) * 100) if gfg_solved|length else 0 }}%; background: var(--purple);"></div>
+          </div>
+          <div class="platform-card-actions">
+            <span style="font-size: 0.74rem; color: var(--text-dim);">Queue: {{ gfg_queue_solved }}/{{ gfg_queue|length }} &bull; Repo: {{ gfg_solved_gh_synced }}</span>
+            <button class="btn btn-ghost" style="padding: 0.25rem 0.55rem; font-size: 0.76rem; color: var(--primary);" onclick="switchPlatform('gfg')">Open &rarr;</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= PRACTICE VELOCITY & CADENCE HUB ================= -->
+      <section class="activity-section">
       <div class="activity-card">
         <div class="activity-header">
           <div class="activity-title-group">
-            <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
               <h3 class="activity-title">Practice Velocity & Cadence</h3>
-              <span class="badge-streak">Streak: <strong>{{ heatmap.current_streak }} Days</strong></span>
+              <span class="badge-streak" id="velStreakBadge">Streak: <strong>{{ heatmap.current_streak }} Days</strong></span>
+              <div class="vel-source-pills">
+                <button class="vel-source-btn active" id="velSrcCombined" onclick="switchVelocitySource('combined', this)">All Platforms</button>
+                <button class="vel-source-btn" id="velSrcLc" onclick="switchVelocitySource('lc', this)">LeetCode</button>
+                <button class="vel-source-btn" id="velSrcCf" onclick="switchVelocitySource('cf', this)">Codeforces</button>
+              </div>
             </div>
             <span class="activity-subtitle">12-week velocity pillars, weekday rhythm analysis, and 30-day daily sprint</span>
           </div>
@@ -3415,6 +3872,29 @@ HTML_TEMPLATE = """
         </div>
       </div>
     </section>
+    </section> <!-- End platformOverview -->
+
+    <!-- ================= PLATFORM 1: LEETCODE WORKSPACE ================= -->
+    <section id="platformLeetCode" style="display: none;">
+      <div class="sub-view-bar">
+        <div class="sub-tabs">
+          <button class="sub-tab-btn active" id="viewSheetBtn" onclick="switchView('sheet')">
+            Practice Sheet <span class="pill-count" id="totalSheetCount">{{ total_problems }}</span>
+          </button>
+          <button class="sub-tab-btn" id="viewClassworkBtn" onclick="switchView('classwork')">
+            Classwork &amp; Assignments <span class="pill-count" id="totalClassworkCount">{{ classwork_problems|length }}</span>
+          </button>
+          <button class="sub-tab-btn" id="viewAllSolvedBtn" onclick="switchView('all_solved')">
+            All Solved on LeetCode <span class="pill-count">{{ all_solved|length }}</span>
+          </button>
+        </div>
+        <div style="display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center;">
+          <button class="btn btn-secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="pickRandomProblem()">Random Pick</button>
+          <button class="btn btn-secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="toggleUploadZone()">Upload Sheet</button>
+          <button class="btn btn-secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="toggleAnalytics()" id="analyticsToggleBtn">Topic Analytics</button>
+          <button id="resyncBtn" class="btn btn-primary" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;" onclick="resyncLeetCode()">Sync LeetCode</button>
+        </div>
+      </div>
 
     <!-- Collapsible Analytics & Topic Mastery Panel -->
     <section id="analyticsPanel" class="analytics-panel">
@@ -4067,6 +4547,586 @@ HTML_TEMPLATE = """
         </div>
       </div>
     </main>
+    </section> <!-- End platformLeetCode -->
+
+    <!-- ================= PLATFORM 2: CODEFORCES WORKSPACE ================= -->
+    <section id="platformCodeforces" style="display: none;">
+      <div class="sub-view-bar">
+        <div class="sub-tabs">
+          <button class="sub-tab-btn active" id="cfSubQueueBtn" onclick="switchCfSubView('queue')">
+            Practice Queue <span class="pill-count" id="cfQueueCountBadge">{{ cf_queue|length }}</span>
+          </button>
+          <button class="sub-tab-btn" id="cfSubSolvedBtn" onclick="switchCfSubView('solved')">
+            All Solved on Codeforces <span class="pill-count">{{ cf_solved|length }}</span>
+          </button>
+        </div>
+        <div style="display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center;">
+          <span class="badge-account">Handle: <strong>{{ cf_handle or 'Not Set' }}</strong></span>
+          <span class="badge-account">Repo: {% if cf_github_repo %}<a href="https://github.com/{{ cf_github_repo }}" target="_blank">{{ cf_github_repo }} ↗</a>{% else %}<a href="javascript:void(0)" onclick="openProfileSettingsModal()">Set Repo</a>{% endif %}</span>
+          <button class="btn btn-secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="syncPlatformGithub('cf', this)">Sync CF Repo</button>
+          <button id="cfSyncBtn" class="btn btn-primary" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;" onclick="syncCodeforces()">Sync Codeforces</button>
+        </div>
+      </div>
+
+      <!-- CF KPI Cards -->
+      <div class="stats-grid">
+        <div class="stat-card blue">
+          <div class="label">Current Rating</div>
+          <div class="val">{{ cf_info.rating or 'Unrated' }}</div>
+          <div class="sub">{{ cf_info.rank or ('Set handle in Profile Settings' if not cf_handle else 'Unrated') }}</div>
+        </div>
+        <div class="stat-card purple">
+          <div class="label">Max Rating</div>
+          <div class="val">{{ cf_info.max_rating or '-' }}</div>
+          <div class="sub">{{ cf_info.max_rank or 'Peak rank' }}</div>
+        </div>
+        <div class="stat-card green">
+          <div class="label">Total CF Solved</div>
+          <div class="val">{{ cf_solved|length }}</div>
+          <div class="sub">Unique accepted problems</div>
+        </div>
+        <div class="stat-card gold">
+          <div class="label">Practice Queue</div>
+          <div class="val" id="cfQueueSolvedVal">{{ cf_queue_solved }} / {{ cf_queue|length }}</div>
+          <div class="sub">Self-curated &amp; ladder problems</div>
+        </div>
+        <div class="stat-card orange">
+          <div class="label">In CF GitHub Repo</div>
+          <div class="val">{{ cf_solved_gh_synced }}</div>
+          <div class="sub">{{ cf_solved_gh_missing }} missing in repo</div>
+        </div>
+      </div>
+
+      <!-- CF Subview 1: Practice Queue + Rating Ladder Generator -->
+      <div id="cfQueueSection">
+        <div class="classwork-input-card">
+          <div class="cw-header">
+            <h2>Codeforces Practice Queue &amp; Rating Ladder</h2>
+            <p>Add any problem by ID (e.g. <strong>1950A</strong>) or URL, or generate an unsolved practice set by rating &amp; tag.</p>
+          </div>
+          <div class="cw-input-row">
+            <div class="cw-input-group">
+              <span class="cw-input-icon">CF</span>
+              <input type="text" id="cfProblemInput" class="cw-input" placeholder="e.g. 1950A or https://codeforces.com/problemset/problem/1950/A" onkeydown="if(event.key==='Enter') addCfProblem()">
+            </div>
+            <button id="cfAddBtn" class="btn btn-primary" onclick="addCfProblem()">+ Add to Queue</button>
+          </div>
+
+          <div class="ladder-builder-row">
+            <span class="filter-label">Auto-Generate Ladder:</span>
+            <select id="cfLadderMin" class="select-dropdown">
+              <option value="800" selected>Min: 800</option>
+              <option value="900">Min: 900</option>
+              <option value="1000">Min: 1000</option>
+              <option value="1100">Min: 1100</option>
+              <option value="1200">Min: 1200</option>
+              <option value="1400">Min: 1400</option>
+              <option value="1600">Min: 1600</option>
+              <option value="1800">Min: 1800</option>
+            </select>
+            <select id="cfLadderMax" class="select-dropdown">
+              <option value="1000">Max: 1000</option>
+              <option value="1200" selected>Max: 1200</option>
+              <option value="1400">Max: 1400</option>
+              <option value="1600">Max: 1600</option>
+              <option value="1900">Max: 1900</option>
+              <option value="2200">Max: 2200</option>
+              <option value="2600">Max: 2600</option>
+            </select>
+            <select id="cfLadderTag" class="select-dropdown">
+              <option value="all">All Tags</option>
+              <option value="implementation">Implementation</option>
+              <option value="greedy">Greedy</option>
+              <option value="math">Math</option>
+              <option value="dp">Dynamic Programming</option>
+              <option value="binary search">Binary Search</option>
+              <option value="graphs">Graphs</option>
+              <option value="trees">Trees</option>
+              <option value="data structures">Data Structures</option>
+              <option value="two pointers">Two Pointers</option>
+              <option value="strings">Strings</option>
+            </select>
+            <select id="cfLadderCount" class="select-dropdown">
+              <option value="10">10 Problems</option>
+              <option value="15" selected>15 Problems</option>
+              <option value="25">25 Problems</option>
+            </select>
+            <button id="cfGenBtn" class="btn btn-secondary" onclick="generateCfLadder()">Generate Ladder</button>
+          </div>
+          <div id="cfStatusMsg" style="margin-top: 0.65rem; font-size: 0.8rem; display: none;"></div>
+        </div>
+
+        <div class="filter-panel">
+          <div class="filter-row">
+            <div class="filter-group">
+              <span class="filter-label">Status:</span>
+              <button class="filter-tab active" data-cfq-filter="status" data-value="all" onclick="setCfQueueStatus('all', this)">All ({{ cf_queue|length }})</button>
+              <button class="filter-tab status-solved" data-cfq-filter="status" data-value="solved" onclick="setCfQueueStatus('solved', this)">Solved ({{ cf_queue_solved }})</button>
+              <button class="filter-tab" data-cfq-filter="status" data-value="remaining" onclick="setCfQueueStatus('remaining', this)">Remaining ({{ cf_queue|length - cf_queue_solved - cf_queue_not_able }})</button>
+              <button class="filter-tab status-notable" data-cfq-filter="status" data-value="not_able" onclick="setCfQueueStatus('not_able', this)">Not Able ({{ cf_queue_not_able }})</button>
+              <button class="filter-tab starred-tab" data-cfq-filter="status" data-value="starred" onclick="setCfQueueStatus('starred', this)">Starred</button>
+            </div>
+            <div class="search-box-wrapper">
+              <input type="text" class="search-box" id="cfQueueSearch" placeholder="Search ID, title, tag..." onkeyup="filterCfQueueTable()">
+              <span class="search-kbd">/</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-wrapper">
+            <table id="cfQueueTable">
+              <thead>
+                <tr>
+                  <th style="width: 72px;">ID</th>
+                  <th style="width: 40px;">★</th>
+                  <th>Problem Name</th>
+                  <th>Rating</th>
+                  <th>Tags</th>
+                  <th>Status</th>
+                  <th>GitHub Repository</th>
+                  <th style="width: 120px;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="cfQueueTableBody">
+                {% for q in cf_queue %}
+                {% set r = q.rating or 0 %}
+                {% set rcls = 'cf-r-gray' if r < 1200 else ('cf-r-green' if r < 1400 else ('cf-r-cyan' if r < 1600 else ('cf-r-blue' if r < 1900 else ('cf-r-violet' if r < 2100 else 'cf-r-orange')))) %}
+                <tr id="cfq-row-{{ q.id }}"
+                    data-status="{{ 'solved' if q.account_status == 'Already solved' else ('not_able' if q.account_status == 'Not able to solve' else 'remaining') }}"
+                    data-starred="{{ 'true' if q.starred else 'false' }}"
+                    data-notes="{{ q.notes or '' }}"
+                    data-name="{{ q.title.lower() }} {{ q.id.lower() }}"
+                    data-tags="{{ (q.tags|join(', ')).lower() }}">
+                  <td style="font-family: var(--font-mono); font-weight: 700; color: var(--primary);">{{ q.id }}</td>
+                  <td>
+                    <button class="row-btn star-btn {{ 'active' if q.starred else '' }}" onclick="toggleCfStar('{{ q.id }}', this)" title="Bookmark">★</button>
+                  </td>
+                  <td>
+                    <div class="problem-col">
+                      <a href="{{ q.link }}" target="_blank" class="prob-link" title="Open on Codeforces">{{ q.title }} ↗</a>
+                      <button class="copy-btn row-btn" onclick="copyText('{{ q.id }} - {{ q.title|replace(\"'\", \"\\\\'\") }}', this)">Copy</button>
+                    </div>
+                  </td>
+                  <td>
+                    <span class="cf-rating-pill {{ rcls }}">{{ q.rating or 'Unrated' }}</span>
+                  </td>
+                  <td>
+                    <span class="topic-tag">{{ (q.tags[:2]|join(', '))|title if q.tags else q.topic }}</span>
+                  </td>
+                  <td>
+                    <div class="status-cluster">
+                      <button class="status-toggle-btn {{ 'badge-solved' if q.account_status == 'Already solved' else ('badge-notable' if q.account_status == 'Not able to solve' else 'badge-remaining') }}"
+                              onclick="toggleCfStatus('{{ q.id }}', this)">
+                        <span class="status-text">{{ q.account_status }}</span>
+                        <span class="toggle-icon">⇄</span>
+                      </button>
+                      <button class="btn-stuck {{ 'active' if q.account_status == 'Not able to solve' else '' }}"
+                              onclick="openStuckModal('{{ q.id }}', '{{ q.id }} - {{ q.title|replace(\"'\", \"\\\\'\") }}', '{{ (q.stuck_reason or '')|replace(\"'\", \"\\\\'\") }}', 'cf')">
+                        {{ 'Stuck Reason' if q.account_status == 'Not able to solve' else 'Not Able' }}
+                      </button>
+                    </div>
+                    {% if q.account_status == 'Not able to solve' and q.stuck_reason %}
+                    <span class="stuck-reason-chip" onclick="openStuckModal('{{ q.id }}', '{{ q.id }} - {{ q.title|replace(\"'\", \"\\\\'\") }}', '{{ (q.stuck_reason or '')|replace(\"'\", \"\\\\'\") }}', 'cf')">
+                      Stuck: {{ q.stuck_reason }}
+                    </span>
+                    {% endif %}
+                  </td>
+                  <td class="gh-cell">
+                    {% if q.gh_status == 'in_repo' %}
+                    <a href="{{ q.gh_url }}" target="_blank" class="badge badge-gh-inrepo">{{ q.gh_folder }} ↗</a>
+                    {% elif q.account_status == 'Already solved' %}
+                    <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
+                      <span class="badge badge-gh-missing">Missing</span>
+                      <button class="btn-commit-icon" onclick="commitPlatformProblem('cf', '{{ q.id }}', '{{ q.slug }}', '{{ q.link }}', '{{ q.title|replace(\"'\", \"\\\\'\") }}', '{{ (q.tags|join(\", \")) if q.tags else q.topic }}', '{{ q.rating or \"Rated\" }}')">Commit ↗</button>
+                    </div>
+                    {% else %}
+                    <span class="badge-gh-none">-</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    <div style="display: flex; gap: 0.35rem; align-items: center;">
+                      <button class="row-btn note-btn {{ 'has-notes' if q.notes else '' }}" onclick="openPlatformNotesDrawer('cf', '{{ q.id }}', '{{ q.id }} - {{ q.title|replace(\"'\", \"\\\\'\") }}')">Notes</button>
+                      <button class="row-btn delete-btn" onclick="deleteCfProblem('{{ q.id }}', '{{ q.title|replace(\"'\", \"\\\\'\") }}')">Remove</button>
+                    </div>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% if not cf_queue %}
+            <div class="empty-state">
+              <h4>Your Codeforces Practice Queue is empty</h4>
+              <p>Paste any problem ID like <strong>1950A</strong> above, or click <strong>Generate Ladder</strong> to build a custom rating set.</p>
+            </div>
+            {% endif %}
+            <div id="cfQueueNoResults" class="empty-state" style="display: none;">
+              <h4>No matching Codeforces queue items</h4>
+              <p>Try clearing your filter or search query.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CF Subview 2: All Solved on Codeforces -->
+      <div id="cfSolvedSection" style="display: none;">
+        <div class="filter-panel">
+          <div class="filter-row">
+            <div class="filter-group">
+              <span class="filter-label">Rating:</span>
+              <button class="filter-tab active" data-cfs-filter="band" data-value="all" onclick="setCfSolvedBand('all', this)">All ({{ cf_solved|length }})</button>
+              <button class="filter-tab" data-cfs-filter="band" data-value="800-1199" onclick="setCfSolvedBand('800-1199', this)">800–1199</button>
+              <button class="filter-tab" data-cfs-filter="band" data-value="1200-1599" onclick="setCfSolvedBand('1200-1599', this)">1200–1599</button>
+              <button class="filter-tab" data-cfs-filter="band" data-value="1600-1999" onclick="setCfSolvedBand('1600-1999', this)">1600–1999</button>
+              <button class="filter-tab" data-cfs-filter="band" data-value="2000+" onclick="setCfSolvedBand('2000+', this)">2000+</button>
+            </div>
+            <div class="filter-group">
+              <span class="filter-label">GitHub:</span>
+              <button class="filter-tab active" data-cfs-filter="gh" data-value="all" onclick="setCfSolvedGh('all', this)">All</button>
+              <button class="filter-tab gh-inrepo" data-cfs-filter="gh" data-value="in_repo" onclick="setCfSolvedGh('in_repo', this)">In Repo ({{ cf_solved_gh_synced }})</button>
+              <button class="filter-tab gh-missing" data-cfs-filter="gh" data-value="missing" onclick="setCfSolvedGh('missing', this)">Missing ({{ cf_solved_gh_missing }})</button>
+            </div>
+          </div>
+          <div class="filter-row">
+            <div class="filter-group">
+              <span class="filter-label">Tag:</span>
+              <select id="cfSolvedTagSelect" class="select-dropdown" onchange="filterCfSolvedTable()">
+                <option value="all">All Tags ({{ cf_all_tags|length }})</option>
+                {% for t in cf_all_tags %}
+                <option value="{{ t.lower() }}">{{ t }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="search-box-wrapper">
+              <input type="text" class="search-box" id="cfSolvedSearch" placeholder="Search CF solved problem or ID..." onkeyup="filterCfSolvedTable()">
+              <span class="search-kbd">/</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-wrapper">
+            <table id="cfSolvedTable">
+              <thead>
+                <tr>
+                  <th style="width: 72px;">ID</th>
+                  <th>Problem Name</th>
+                  <th>Rating</th>
+                  <th>Tags</th>
+                  <th>Language</th>
+                  <th>Solved Date</th>
+                  <th>GitHub Repository</th>
+                </tr>
+              </thead>
+              <tbody id="cfSolvedTableBody">
+                {% for s in cf_solved %}
+                {% set r = s.rating or 0 %}
+                {% set rcls = 'cf-r-gray' if r < 1200 else ('cf-r-green' if r < 1400 else ('cf-r-cyan' if r < 1600 else ('cf-r-blue' if r < 1900 else ('cf-r-violet' if r < 2100 else 'cf-r-orange')))) %}
+                <tr data-band="{{ s.rating_band }}"
+                    data-gh="{{ 'in_repo' if s.gh_info else 'missing' }}"
+                    data-tags="{{ (s.tags|join(', ')).lower() }}"
+                    data-name="{{ s.title.lower() }} {{ s.id.lower() }}">
+                  <td style="font-family: var(--font-mono); font-weight: 700; color: var(--primary);">{{ s.id }}</td>
+                  <td>
+                    <div class="problem-col">
+                      <a href="{{ s.link }}" target="_blank" class="prob-link">{{ s.title }} ↗</a>
+                      <button class="copy-btn row-btn" onclick="copyText('{{ s.id }} - {{ s.title|replace(\"'\", \"\\\\'\") }}', this)">Copy</button>
+                    </div>
+                  </td>
+                  <td><span class="cf-rating-pill {{ rcls }}">{{ s.rating or 'Unrated' }}</span></td>
+                  <td><span class="topic-tag">{{ (s.tags[:2]|join(', '))|title if s.tags else s.topic }}</span></td>
+                  <td><span class="topic-tag">{{ s.lang_clean }}</span></td>
+                  <td style="color: var(--text-dim); font-size: 0.82rem;">{{ s.time or '-' }}</td>
+                  <td class="gh-cell">
+                    {% if s.gh_info %}
+                    <a href="{{ s.gh_info.url }}" target="_blank" class="badge badge-gh-inrepo">{{ s.gh_info.folder }} ↗</a>
+                    {% else %}
+                    <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
+                      <span class="badge badge-gh-missing">Missing</span>
+                      <button class="btn-commit-icon" onclick="commitPlatformProblem('cf', '{{ s.id }}', '{{ s.slug }}', '{{ s.link }}', '{{ s.title|replace(\"'\", \"\\\\'\") }}', '{{ (s.tags|join(\", \")) if s.tags else s.topic }}', '{{ s.rating or \"Rated\" }}', '{{ s.lang_clean }}')">Commit ↗</button>
+                    </div>
+                    {% endif %}
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% if not cf_solved %}
+            <div class="empty-state">
+              <h4>No Codeforces solved history synced yet</h4>
+              <p>Add your Codeforces handle in Profile Settings and click <strong>Sync Codeforces</strong> — no cookies required!</p>
+              <button class="btn btn-primary" onclick="openProfileSettingsModal()">Configure Codeforces Handle</button>
+            </div>
+            {% endif %}
+            <div id="cfSolvedNoResults" class="empty-state" style="display: none;">
+              <h4>No solved Codeforces problems match filters</h4>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section> <!-- End platformCodeforces -->
+
+    <!-- ================= PLATFORM 3: GEEKSFORGEEKS WORKSPACE ================= -->
+    <section id="platformGfg" style="display: none;">
+      <div class="sub-view-bar">
+        <div class="sub-tabs">
+          <button class="sub-tab-btn active" id="gfgSubQueueBtn" onclick="switchGfgSubView('queue')">
+            Practice Queue <span class="pill-count" id="gfgQueueCountBadge">{{ gfg_queue|length }}</span>
+          </button>
+          <button class="sub-tab-btn" id="gfgSubSolvedBtn" onclick="switchGfgSubView('solved')">
+            All Solved on GFG <span class="pill-count">{{ gfg_solved|length }}</span>
+          </button>
+        </div>
+        <div style="display: flex; gap: 0.45rem; flex-wrap: wrap; align-items: center;">
+          <span class="badge-account">Handle: <strong>{{ gfg_handle or 'Not Set' }}</strong></span>
+          <span class="badge-account">Repo: {% if gfg_github_repo %}<a href="https://github.com/{{ gfg_github_repo }}" target="_blank">{{ gfg_github_repo }} ↗</a>{% else %}<a href="javascript:void(0)" onclick="openProfileSettingsModal()">Set Repo</a>{% endif %}</span>
+          <button class="btn btn-secondary" style="padding: 0.35rem 0.7rem; font-size: 0.78rem;" onclick="syncPlatformGithub('gfg', this)">Sync GFG Repo</button>
+          <button id="gfgSyncBtn" class="btn btn-primary" style="padding: 0.35rem 0.75rem; font-size: 0.78rem;" onclick="syncGfg()">Sync GFG</button>
+        </div>
+      </div>
+
+      <!-- GFG KPI Cards -->
+      <div class="stats-grid">
+        <div class="stat-card green">
+          <div class="label">Coding Score</div>
+          <div class="val">{{ gfg_info.coding_score or 0 }}</div>
+          <div class="sub">{{ 'Synced from public profile' if gfg_handle else 'Set GFG handle in Profile Settings' }}</div>
+        </div>
+        <div class="stat-card blue">
+          <div class="label">GFG Streak</div>
+          <div class="val">{{ gfg_info.streak or 0 }} Days</div>
+          <div class="sub">Longest POTD streak</div>
+        </div>
+        <div class="stat-card purple">
+          <div class="label">Total GFG Solved</div>
+          <div class="val">{{ gfg_solved|length }}</div>
+          <div class="sub">E:{{ gfg_diff_counts.Easy }} M:{{ gfg_diff_counts.Medium }} H:{{ gfg_diff_counts.Hard }}</div>
+        </div>
+        <div class="stat-card gold">
+          <div class="label">GFG Practice Queue</div>
+          <div class="val" id="gfgQueueSolvedVal">{{ gfg_queue_solved }} / {{ gfg_queue|length }}</div>
+          <div class="sub">Manual &amp; URL tracked problems</div>
+        </div>
+        <div class="stat-card orange">
+          <div class="label">In GFG GitHub Repo</div>
+          <div class="val">{{ gfg_solved_gh_synced }}</div>
+          <div class="sub">{{ gfg_solved_gh_missing }} missing in repo</div>
+        </div>
+      </div>
+
+      <!-- GFG Subview 1: Practice Queue -->
+      <div id="gfgQueueSection">
+        <div class="classwork-input-card">
+          <div class="cw-header">
+            <h2>GeeksforGeeks Practice Queue</h2>
+            <p>Paste any GeeksforGeeks problem URL or title. If GFG rate-limits auto-sync, you can always track and commit problems manually here.</p>
+          </div>
+          <div class="cw-input-row">
+            <div class="cw-input-group">
+              <span class="cw-input-icon">GFG</span>
+              <input type="text" id="gfgProblemInput" class="cw-input" placeholder="e.g. https://www.geeksforgeeks.org/problems/kadanes-algorithm-1587115620/1 or Kadane's Algorithm" onkeydown="if(event.key==='Enter') addGfgProblem()">
+            </div>
+            <select id="gfgAddDiffSelect" class="select-dropdown">
+              <option value="">Auto Difficulty</option>
+              <option value="School">School</option>
+              <option value="Basic">Basic</option>
+              <option value="Easy">Easy</option>
+              <option value="Medium">Medium</option>
+              <option value="Hard">Hard</option>
+            </select>
+            <button id="gfgAddBtn" class="btn btn-primary" onclick="addGfgProblem()">+ Add GFG Problem</button>
+          </div>
+          <div id="gfgStatusMsg" style="margin-top: 0.65rem; font-size: 0.8rem; display: none;"></div>
+        </div>
+
+        <div class="filter-panel">
+          <div class="filter-row">
+            <div class="filter-group">
+              <span class="filter-label">Status:</span>
+              <button class="filter-tab active" data-gfgq-filter="status" data-value="all" onclick="setGfgQueueStatus('all', this)">All ({{ gfg_queue|length }})</button>
+              <button class="filter-tab status-solved" data-gfgq-filter="status" data-value="solved" onclick="setGfgQueueStatus('solved', this)">Solved ({{ gfg_queue_solved }})</button>
+              <button class="filter-tab" data-gfgq-filter="status" data-value="remaining" onclick="setGfgQueueStatus('remaining', this)">Remaining ({{ gfg_queue|length - gfg_queue_solved - gfg_queue_not_able }})</button>
+              <button class="filter-tab status-notable" data-gfgq-filter="status" data-value="not_able" onclick="setGfgQueueStatus('not_able', this)">Not Able ({{ gfg_queue_not_able }})</button>
+              <button class="filter-tab starred-tab" data-gfgq-filter="status" data-value="starred" onclick="setGfgQueueStatus('starred', this)">Starred</button>
+            </div>
+            <div class="search-box-wrapper">
+              <input type="text" class="search-box" id="gfgQueueSearch" placeholder="Search GFG problem..." onkeyup="filterGfgQueueTable()">
+              <span class="search-kbd">/</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-wrapper">
+            <table id="gfgQueueTable">
+              <thead>
+                <tr>
+                  <th style="width: 48px;">#</th>
+                  <th style="width: 40px;">★</th>
+                  <th>Problem Name</th>
+                  <th>Difficulty</th>
+                  <th>Status</th>
+                  <th>GitHub Repository</th>
+                  <th style="width: 120px;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="gfgQueueTableBody">
+                {% for q in gfg_queue %}
+                {% set dlow = q.difficulty.lower() %}
+                {% set dcls = 'easy' if dlow in ('school', 'basic', 'easy') else ('hard' if dlow == 'hard' else 'medium') %}
+                <tr id="gfgq-row-{{ q.slug }}"
+                    data-status="{{ 'solved' if q.account_status == 'Already solved' else ('not_able' if q.account_status == 'Not able to solve' else 'remaining') }}"
+                    data-starred="{{ 'true' if q.starred else 'false' }}"
+                    data-notes="{{ q.notes or '' }}"
+                    data-name="{{ q.title.lower() }}">
+                  <td style="color: var(--text-dim);">{{ loop.index }}</td>
+                  <td>
+                    <button class="row-btn star-btn {{ 'active' if q.starred else '' }}" onclick="toggleGfgStar('{{ q.slug }}', this)">★</button>
+                  </td>
+                  <td>
+                    <div class="problem-col">
+                      <a href="{{ q.link }}" target="_blank" class="prob-link">{{ q.title }} ↗</a>
+                      <button class="copy-btn row-btn" onclick="copyText('{{ q.title|replace(\"'\", \"\\\\'\") }}', this)">Copy</button>
+                    </div>
+                  </td>
+                  <td><span class="badge badge-{{ dcls }}">{{ q.difficulty }}</span></td>
+                  <td>
+                    <div class="status-cluster">
+                      <button class="status-toggle-btn {{ 'badge-solved' if q.account_status == 'Already solved' else ('badge-notable' if q.account_status == 'Not able to solve' else 'badge-remaining') }}"
+                              onclick="toggleGfgStatus('{{ q.slug }}', this)">
+                        <span class="status-text">{{ q.account_status }}</span>
+                        <span class="toggle-icon">⇄</span>
+                      </button>
+                      <button class="btn-stuck {{ 'active' if q.account_status == 'Not able to solve' else '' }}"
+                              onclick="openStuckModal('{{ q.slug }}', '{{ q.title|replace(\"'\", \"\\\\'\") }}', '{{ (q.stuck_reason or '')|replace(\"'\", \"\\\\'\") }}', 'gfg')">
+                        {{ 'Stuck Reason' if q.account_status == 'Not able to solve' else 'Not Able' }}
+                      </button>
+                    </div>
+                    {% if q.account_status == 'Not able to solve' and q.stuck_reason %}
+                    <span class="stuck-reason-chip" onclick="openStuckModal('{{ q.slug }}', '{{ q.title|replace(\"'\", \"\\\\'\") }}', '{{ (q.stuck_reason or '')|replace(\"'\", \"\\\\'\") }}', 'gfg')">
+                      Stuck: {{ q.stuck_reason }}
+                    </span>
+                    {% endif %}
+                  </td>
+                  <td class="gh-cell">
+                    {% if q.gh_status == 'in_repo' %}
+                    <a href="{{ q.gh_url }}" target="_blank" class="badge badge-gh-inrepo">{{ q.gh_folder }} ↗</a>
+                    {% elif q.account_status == 'Already solved' %}
+                    <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
+                      <span class="badge badge-gh-missing">Missing</span>
+                      <button class="btn-commit-icon" onclick="commitPlatformProblem('gfg', '{{ q.slug }}', '{{ q.slug }}', '{{ q.link }}', '{{ q.title|replace(\"'\", \"\\\\'\") }}', '{{ q.topic }}', '{{ q.difficulty }}')">Commit ↗</button>
+                    </div>
+                    {% else %}
+                    <span class="badge-gh-none">-</span>
+                    {% endif %}
+                  </td>
+                  <td>
+                    <div style="display: flex; gap: 0.35rem; align-items: center;">
+                      <button class="row-btn note-btn {{ 'has-notes' if q.notes else '' }}" onclick="openPlatformNotesDrawer('gfg', '{{ q.slug }}', '{{ q.title|replace(\"'\", \"\\\\'\") }}')">Notes</button>
+                      <button class="row-btn delete-btn" onclick="deleteGfgProblem('{{ q.slug }}', '{{ q.title|replace(\"'\", \"\\\\'\") }}')">Remove</button>
+                    </div>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% if not gfg_queue %}
+            <div class="empty-state">
+              <h4>Your GeeksforGeeks Practice Queue is empty</h4>
+              <p>Paste any GFG problem link or title above to start tracking solutions and pushing commits.</p>
+            </div>
+            {% endif %}
+            <div id="gfgQueueNoResults" class="empty-state" style="display: none;">
+              <h4>No matching GFG queue items</h4>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- GFG Subview 2: All Solved on GFG -->
+      <div id="gfgSolvedSection" style="display: none;">
+        <div class="filter-panel">
+          <div class="filter-row">
+            <div class="filter-group">
+              <span class="filter-label">Difficulty:</span>
+              <button class="filter-tab active" data-gfgs-filter="diff" data-value="all" onclick="setGfgSolvedDiff('all', this)">All ({{ gfg_solved|length }})</button>
+              <button class="filter-tab" data-gfgs-filter="diff" data-value="school" onclick="setGfgSolvedDiff('school', this)">School ({{ gfg_diff_counts.School }})</button>
+              <button class="filter-tab" data-gfgs-filter="diff" data-value="basic" onclick="setGfgSolvedDiff('basic', this)">Basic ({{ gfg_diff_counts.Basic }})</button>
+              <button class="filter-tab diff-easy" data-gfgs-filter="diff" data-value="easy" onclick="setGfgSolvedDiff('easy', this)">Easy ({{ gfg_diff_counts.Easy }})</button>
+              <button class="filter-tab diff-medium" data-gfgs-filter="diff" data-value="medium" onclick="setGfgSolvedDiff('medium', this)">Medium ({{ gfg_diff_counts.Medium }})</button>
+              <button class="filter-tab diff-hard" data-gfgs-filter="diff" data-value="hard" onclick="setGfgSolvedDiff('hard', this)">Hard ({{ gfg_diff_counts.Hard }})</button>
+            </div>
+            <div class="filter-group">
+              <span class="filter-label">GitHub:</span>
+              <button class="filter-tab active" data-gfgs-filter="gh" data-value="all" onclick="setGfgSolvedGh('all', this)">All</button>
+              <button class="filter-tab gh-inrepo" data-gfgs-filter="gh" data-value="in_repo" onclick="setGfgSolvedGh('in_repo', this)">In Repo ({{ gfg_solved_gh_synced }})</button>
+              <button class="filter-tab gh-missing" data-gfgs-filter="gh" data-value="missing" onclick="setGfgSolvedGh('missing', this)">Missing ({{ gfg_solved_gh_missing }})</button>
+            </div>
+          </div>
+          <div class="filter-row">
+            <div class="search-box-wrapper" style="width: 100%; max-width: 480px;">
+              <input type="text" class="search-box" id="gfgSolvedSearch" style="width: 100%;" placeholder="Search GFG solved title..." onkeyup="filterGfgSolvedTable()">
+              <span class="search-kbd">/</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-wrapper">
+            <table id="gfgSolvedTable">
+              <thead>
+                <tr>
+                  <th style="width: 48px;">#</th>
+                  <th>Problem Name</th>
+                  <th>Difficulty</th>
+                  <th>Language</th>
+                  <th>GitHub Repository</th>
+                </tr>
+              </thead>
+              <tbody id="gfgSolvedTableBody">
+                {% for s in gfg_solved %}
+                {% set dlow = s.difficulty.lower() %}
+                {% set dcls = 'easy' if dlow in ('school', 'basic', 'easy') else ('hard' if dlow == 'hard' else 'medium') %}
+                <tr data-diff="{{ dlow }}"
+                    data-gh="{{ 'in_repo' if s.gh_info else 'missing' }}"
+                    data-name="{{ s.title.lower() }}">
+                  <td style="color: var(--text-dim);">{{ loop.index }}</td>
+                  <td>
+                    <div class="problem-col">
+                      <a href="{{ s.link }}" target="_blank" class="prob-link">{{ s.title }} ↗</a>
+                      <button class="copy-btn row-btn" onclick="copyText('{{ s.title|replace(\"'\", \"\\\\'\") }}', this)">Copy</button>
+                    </div>
+                  </td>
+                  <td><span class="badge badge-{{ dcls }}">{{ s.difficulty }}</span></td>
+                  <td><span class="topic-tag">{{ s.lang or 'Java' }}</span></td>
+                  <td class="gh-cell">
+                    {% if s.gh_info %}
+                    <a href="{{ s.gh_info.url }}" target="_blank" class="badge badge-gh-inrepo">{{ s.gh_info.folder }} ↗</a>
+                    {% else %}
+                    <div style="display: inline-flex; align-items: center; gap: 0.35rem;">
+                      <span class="badge badge-gh-missing">Missing</span>
+                      <button class="btn-commit-icon" onclick="commitPlatformProblem('gfg', '{{ s.slug }}', '{{ s.slug }}', '{{ s.link }}', '{{ s.title|replace(\"'\", \"\\\\'\") }}', 'DSA', '{{ s.difficulty }}')">Commit ↗</button>
+                    </div>
+                    {% endif %}
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% if not gfg_solved %}
+            <div class="empty-state">
+              <h4>No GeeksforGeeks solved history synced yet</h4>
+              <p>Add your public GFG handle in Profile Settings and click <strong>Sync GFG</strong> (or use the Practice Queue above anytime).</p>
+              <button class="btn btn-primary" onclick="openProfileSettingsModal()">Configure GFG Handle</button>
+            </div>
+            {% endif %}
+            <div id="gfgSolvedNoResults" class="empty-state" style="display: none;">
+              <h4>No solved GFG problems match filters</h4>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section> <!-- End platformGfg -->
   </div>
 
 
@@ -4188,29 +5248,71 @@ HTML_TEMPLATE = """
 
   <!-- Modal: Connect New User Profile -->
   <div id="newProfileModal" class="modal-overlay" onclick="closeNewProfileModal(event)">
-    <div class="modal-card" style="width: 500px; max-width: 95vw;" onclick="event.stopPropagation()">
+    <div class="modal-card" style="width: 540px; max-width: 95vw;" onclick="event.stopPropagation()">
       <div class="modal-header">
         <div>
-          <h3 style="font-size: 1.05rem; font-weight: 700;">Connect LeetCode & GitHub Profile</h3>
+          <h3 style="font-size: 1.05rem; font-weight: 700;">Create Multi-Platform Profile</h3>
           <p style="font-size: 0.76rem; color: var(--text-dim); margin-top: 0.2rem;">
-            Plug in any LeetCode username and GitHub repo to track problems on a private, independent sheet.
+            Private workspace isolated to you. Link Gmail optionally to restore your account on any device.
           </p>
         </div>
         <button class="btn btn-ghost" style="padding: 0.2rem 0.5rem;" onclick="closeNewProfileModal()">&times;</button>
       </div>
-      <div class="modal-body">
-        <div style="margin-bottom: 0.85rem;">
-          <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Display Name</label>
-          <input type="text" id="newProfName" class="search-input" placeholder="e.g. Alex" style="width: 100%; margin-top: 0.35rem; padding: 0.45rem 0.75rem;">
+      <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.75rem;">
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Display Name</label>
+            <input type="text" id="newProfName" class="search-input" placeholder="e.g. Alex" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+          </div>
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Default Commit Language</label>
+            <select id="newProfLang" class="select-dropdown" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.65rem;">
+              <option value="java" selected>Java (Default)</option>
+              <option value="cpp">C++ (.cpp)</option>
+              <option value="python">Python (.py)</option>
+              <option value="javascript">JavaScript (.js)</option>
+            </select>
+          </div>
         </div>
-        <div style="margin-bottom: 0.85rem;">
-          <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">LeetCode Username / Handle</label>
-          <input type="text" id="newProfLeetcode" class="search-input" placeholder="e.g. alex_coder" style="width: 100%; margin-top: 0.35rem; padding: 0.45rem 0.75rem;">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.75rem;">
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Link Gmail (optional)</label>
+            <input type="email" id="newProfEmail" class="search-input" placeholder="alex@gmail.com" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+          </div>
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Recovery Passcode (optional)</label>
+            <input type="password" id="newProfPin" class="search-input" placeholder="Min 4 chars for cross-device login" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+          </div>
         </div>
-        <div style="margin-bottom: 1rem;">
-          <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">GitHub Solutions Repo (optional)</label>
-          <input type="text" id="newProfGithub" class="search-input" placeholder="e.g. alex/Programming-Abstractions" style="width: 100%; margin-top: 0.35rem; padding: 0.45rem 0.75rem;">
-          <span style="font-size: 0.7rem; color: var(--text-dim); margin-top: 0.25rem; display: block;">Format: username/repo-name</span>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.75rem;">
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">LeetCode Username</label>
+            <input type="text" id="newProfLeetcode" class="search-input" placeholder="e.g. alex_coder" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+          </div>
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">LeetCode GitHub Repo (optional)</label>
+            <input type="text" id="newProfGithub" class="search-input" placeholder="alex/Programming-Abstractions" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+          </div>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.75rem;">
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Codeforces Handle (optional)</label>
+            <input type="text" id="newProfCfHandle" class="search-input" placeholder="e.g. alex_cf" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+          </div>
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Codeforces GitHub Repo (optional)</label>
+            <input type="text" id="newProfCfRepo" class="search-input" placeholder="alex/Codeforces-Solutions" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+          </div>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.9rem;">
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">GeeksforGeeks Handle (optional)</label>
+            <input type="text" id="newProfGfgHandle" class="search-input" placeholder="e.g. alex_gfg" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+          </div>
+          <div>
+            <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">GFG GitHub Repo (optional)</label>
+            <input type="text" id="newProfGfgRepo" class="search-input" placeholder="alex/GFG-Solutions" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+          </div>
         </div>
         
         <!-- Expandable Advanced Credentials -->
@@ -4237,110 +5339,254 @@ HTML_TEMPLATE = """
           </div>
         </div>
 
-        <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: var(--radius-sm); padding: 0.65rem 0.8rem; font-size: 0.74rem; color: var(--text-muted);">
-          A dedicated copy of the {{ total_problems }} DSA Practice Problems will be initialized with 0 solved so you can track your personal progress without affecting other profiles.
+        <div style="background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: var(--radius-sm); padding: 0.65rem 0.8rem; font-size: 0.74rem; color: var(--text-muted); display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <span>Initializes a private copy of {{ total_problems }} DSA problems.</span>
+          <a href="javascript:void(0)" onclick="closeNewProfileModal(); openRestoreProfileModal();" style="color: var(--primary); font-weight: 600; text-decoration: none;">Already linked Gmail? Restore &rarr;</a>
         </div>
       </div>
       <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.5rem;">
         <button class="btn btn-secondary" onclick="closeNewProfileModal()">Cancel</button>
-        <button class="btn btn-primary" onclick="submitNewProfile()">Create & Switch Profile</button>
+        <button class="btn btn-primary" onclick="submitNewProfile()">Create &amp; Switch Profile</button>
       </div>
     </div>
   </div>
 
-  <!-- Modal: Profile & Optional Integrations Settings -->
+  <!-- Modal: Professional Account Management & Settings -->
   <div id="profileSettingsModal" class="modal-overlay" onclick="closeProfileSettingsModal(event)">
-    <div class="modal-card" style="width: 540px; max-width: 95vw;" onclick="event.stopPropagation()">
+    <div class="modal-card" style="width: 600px; max-width: 95vw;" onclick="event.stopPropagation()">
       <div class="modal-header">
-        <div>
-          <h3 style="font-size: 1.05rem; font-weight: 700;">Profile & Optional Integrations</h3>
-          <p style="font-size: 0.76rem; color: var(--text-dim); margin-top: 0.2rem;">
-            Configure identity, repository targets, and optional credentials for automated syncing.
-          </p>
+        <div style="display: flex; align-items: center; gap: 0.75rem;">
+          <div class="profile-avatar-pill" id="profHeaderAvatar" style="width: 38px; height: 38px; font-size: 1rem;">{{ active_profile.name[0] | upper }}</div>
+          <div>
+            <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+              <h3 style="font-size: 1.05rem; font-weight: 700;" id="profHeaderTitle">{{ active_profile.name }}</h3>
+              <span id="profRoleBadge" class="badge {% if is_admin %}badge-solved{% else %}badge-remaining{% endif %}" style="font-size: 0.66rem;">{{ 'Owner Admin' if active_profile.id == 'tamanna' else ('Guest Mode' if active_profile.id == 'guest' else 'Personal Account') }}</span>
+            </div>
+            <p style="font-size: 0.74rem; color: var(--text-dim); margin-top: 0.15rem;" id="profHeaderMeta">
+              {{ active_profile.email or 'No Gmail linked' }} &bull; Joined {{ active_profile.created_at or 'System' }}
+            </p>
+          </div>
         </div>
         <button class="btn btn-ghost" style="padding: 0.2rem 0.5rem;" onclick="closeProfileSettingsModal()">&times;</button>
       </div>
-      <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
-        
-        <!-- Identity Section -->
-        <div style="margin-bottom: 1.1rem;">
-          <h4 style="font-size: 0.82rem; font-weight: 700; color: var(--text); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 0.65rem;">
-            Profile Identity
-          </h4>
+
+      <!-- Professional Tab Switcher inside Modal -->
+      <div style="padding: 0.65rem 1.4rem 0; border-bottom: 1px solid var(--border-subtle); background: var(--card-sub);">
+        <div class="sub-tabs" style="gap: 0.4rem; padding-bottom: 0.55rem;">
+          <button type="button" class="sub-tab-btn active" id="profTabBtnIdentity" onclick="switchProfileModalTab('identity')">Identity &amp; Platforms</button>
+          <button type="button" class="sub-tab-btn" id="profTabBtnLinked" onclick="switchProfileModalTab('linked')">Gmail &amp; Sync Auth</button>
+          <button type="button" class="sub-tab-btn" id="profTabBtnDanger" onclick="switchProfileModalTab('danger')">Data &amp; Danger Zone</button>
+        </div>
+      </div>
+
+      <div class="modal-body" style="max-height: 62vh; overflow-y: auto;">
+        <!-- TAB 1: IDENTITY & PLATFORMS -->
+        <div id="profTabIdentity">
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.65rem;">
             <div>
               <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">Display Name</label>
               <input type="text" id="profSettingName" class="search-input" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
             </div>
             <div>
+              <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">Default Commit Language</label>
+              <select id="profSettingDefaultLang" class="select-dropdown" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
+                <option value="java">Java (Default)</option>
+                <option value="cpp">C++ (.cpp)</option>
+                <option value="python">Python (.py)</option>
+                <option value="javascript">JavaScript (.js)</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="margin-bottom: 0.75rem;">
+            <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">Bio / Prep Target (optional)</label>
+            <input type="text" id="profSettingBio" class="search-input" placeholder="e.g. Targeting SDE-1 / 1400+ CF Rating" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.65rem;">
+            <div>
               <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">LeetCode Username</label>
               <input type="text" id="profSettingLeetcode" class="search-input" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
             </div>
-          </div>
-          <div>
-            <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">GitHub Target Repository</label>
-            <input type="text" id="profSettingGithub" class="search-input" placeholder="username/repo-name" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
-            <span style="font-size: 0.68rem; color: var(--text-dim); margin-top: 0.2rem; display: block;">Solutions will be pushed into this repo if a PAT is provided.</span>
-          </div>
-        </div>
-
-        <!-- Authentication Banner Note -->
-        <div style="background: rgba(56, 189, 248, 0.06); border: 1px solid rgba(56, 189, 248, 0.18); border-radius: var(--radius-sm); padding: 0.7rem 0.85rem; margin-bottom: 1.1rem; font-size: 0.74rem; line-height: 1.45; color: var(--text-muted);">
-          <strong style="color: var(--accent);">When is Authentication Needed?</strong><br>
-          Zero authentication is required for day-to-day practice: searching, 1-click status toggles, notes, classwork, and exports work immediately. Authentication is strictly optional and only used for the 2 actions below:
-        </div>
-
-        <!-- Optional Integration 1: LeetCode -->
-        <div class="sync-setting-box" style="margin-bottom: 0.9rem;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-            <strong style="font-size: 0.84rem; color: var(--text);">1. LeetCode Auto-Pull Credentials</strong>
-            <span id="profLeetcodeBadge" class="badge badge-remaining">Manual Mode</span>
-          </div>
-          <p style="font-size: 0.73rem; color: var(--text-dim); margin-bottom: 0.65rem;">
-            LeetCode session cookies allow the app to bulk-import your accepted submissions. Without cookies, simply click any problem's badge in the table to toggle its status manually.
-          </p>
-          <div style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.65rem;">
             <div>
-              <label style="font-size: 0.72rem; color: var(--text-muted);">LEETCODE_SESSION</label>
-              <input type="password" id="profSettingLeetcodeSession" class="search-input" placeholder="Leave blank to keep existing" style="width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+              <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">LeetCode GitHub Repo</label>
+              <input type="text" id="profSettingGithub" class="search-input" placeholder="username/repo-name" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem; margin-bottom: 0.65rem;">
+            <div>
+              <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">Codeforces Handle (Public API)</label>
+              <input type="text" id="profSettingCfHandle" class="search-input" placeholder="e.g. Tamanna__" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
             </div>
             <div>
-              <label style="font-size: 0.72rem; color: var(--text-muted);">csrftoken</label>
-              <input type="password" id="profSettingLeetcodeCsrf" class="search-input" placeholder="Leave blank to keep existing" style="width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+              <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">Codeforces GitHub Repo</label>
+              <input type="text" id="profSettingCfRepo" class="search-input" placeholder="username/Codeforces-Solutions" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
             </div>
           </div>
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <button type="button" class="btn btn-secondary" style="font-size: 0.74rem; padding: 0.3rem 0.6rem;" onclick="testLeetCodeCreds()">Test LeetCode Connection</button>
-            <span id="testLeetcodeFeedback" style="font-size: 0.72rem;"></span>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.65rem;">
+            <div>
+              <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">GeeksforGeeks Handle (Public)</label>
+              <input type="text" id="profSettingGfgHandle" class="search-input" placeholder="e.g. manglasts6e8" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
+            </div>
+            <div>
+              <label style="font-size: 0.76rem; font-weight: 600; color: var(--text-muted);">GFG GitHub Repo</label>
+              <input type="text" id="profSettingGfgRepo" class="search-input" placeholder="username/GFG-Solutions" style="width: 100%; margin-top: 0.25rem; padding: 0.45rem 0.65rem;">
+            </div>
           </div>
         </div>
 
-        <!-- Optional Integration 2: GitHub PAT -->
-        <div class="sync-setting-box">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
-            <strong style="font-size: 0.84rem; color: var(--text);">2. GitHub Auto-Push Token (PAT)</strong>
-            <span id="profGithubBadge" class="badge badge-remaining">Read-Only</span>
-          </div>
-          <p style="font-size: 0.73rem; color: var(--text-dim); margin-bottom: 0.65rem;">
-            Reading public repositories requires no token. A Personal Access Token with <code>repo</code> scope is only needed to auto-create solution folders and commit <code>.java</code> files into your GitHub repository.
-          </p>
-          <div style="margin-bottom: 0.65rem;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.2rem;">
-              <label style="font-size: 0.72rem; color: var(--text-muted);">Personal Access Token (PAT)</label>
-              <a href="https://github.com/settings/tokens/new?scopes=repo&description=LeetCode+Sync+Center" target="_blank" style="font-size: 0.72rem; color: var(--accent); text-decoration: none;">Generate Token on GitHub ↗</a>
+        <!-- TAB 2: LINKED GMAIL & SYNC CREDENTIALS -->
+        <div id="profTabLinked" style="display: none;">
+          <!-- Linked Gmail Box -->
+          <div class="sync-setting-box" style="margin-bottom: 0.9rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+              <strong style="font-size: 0.84rem; color: var(--text);">Linked Gmail &amp; Cross-Device Recovery</strong>
+              <span id="profGmailBadge" class="badge badge-remaining">Not Linked</span>
             </div>
-            <input type="password" id="profSettingGithubToken" class="search-input" placeholder="Leave blank to keep existing token" style="width: 100%; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+            <p style="font-size: 0.73rem; color: var(--text-dim); margin-bottom: 0.65rem;">
+              Link your Gmail and set a Recovery Passcode so you can restore your private workspace from any phone, browser, or laptop.
+            </p>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.55rem; margin-bottom: 0.6rem;">
+              <div>
+                <label style="font-size: 0.72rem; color: var(--text-muted);">Gmail / Email Address</label>
+                <input type="email" id="profSettingEmail" class="search-input" placeholder="you@gmail.com" style="width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+              </div>
+              <div>
+                <label style="font-size: 0.72rem; color: var(--text-muted);">Recovery Passcode (min 4 chars)</label>
+                <input type="password" id="profSettingPin" class="search-input" placeholder="Leave blank to keep existing" style="width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+              </div>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.4rem;">
+              <span id="profPinStatusText" style="font-size: 0.72rem; color: var(--text-dim);">Passcode not set yet</span>
+              <button type="button" id="btnUnlinkGmail" class="btn btn-ghost" style="font-size: 0.72rem; padding: 0.25rem 0.55rem; color: var(--danger); display: none;" onclick="unlinkGmail()">Unlink Gmail</button>
+            </div>
+            {% if google_client_id %}
+            <div style="margin-top: 0.65rem; padding-top: 0.65rem; border-top: 1px solid var(--border-subtle);">
+              <div id="g_id_onload_link" class="g_id_signin_wrap"></div>
+            </div>
+            {% endif %}
           </div>
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <button type="button" class="btn btn-secondary" style="font-size: 0.74rem; padding: 0.3rem 0.6rem;" onclick="testGitHubToken()">Test GitHub PAT</button>
-            <span id="testGithubFeedback" style="font-size: 0.72rem;"></span>
+
+          <!-- Optional Integration 1: LeetCode -->
+          <div class="sync-setting-box" style="margin-bottom: 0.9rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+              <strong style="font-size: 0.84rem; color: var(--text);">LeetCode Auto-Pull Cookies (Optional)</strong>
+              <span id="profLeetcodeBadge" class="badge badge-remaining">Manual Mode</span>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.65rem;">
+              <div>
+                <label style="font-size: 0.72rem; color: var(--text-muted);">LEETCODE_SESSION</label>
+                <input type="password" id="profSettingLeetcodeSession" class="search-input" placeholder="Leave blank to keep existing" style="width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+              </div>
+              <div>
+                <label style="font-size: 0.72rem; color: var(--text-muted);">csrftoken</label>
+                <input type="password" id="profSettingLeetcodeCsrf" class="search-input" placeholder="Leave blank to keep existing" style="width: 100%; margin-top: 0.2rem; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+              </div>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <button type="button" class="btn btn-secondary" style="font-size: 0.74rem; padding: 0.3rem 0.6rem;" onclick="testLeetCodeCreds()">Test LeetCode Connection</button>
+              <span id="testLeetcodeFeedback" style="font-size: 0.72rem;"></span>
+            </div>
+          </div>
+
+          <!-- Optional Integration 2: GitHub PAT -->
+          <div class="sync-setting-box">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem;">
+              <strong style="font-size: 0.84rem; color: var(--text);">GitHub Auto-Push Token (PAT)</strong>
+              <span id="profGithubBadge" class="badge badge-remaining">Read-Only</span>
+            </div>
+            <div style="margin-bottom: 0.65rem;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.2rem;">
+                <label style="font-size: 0.72rem; color: var(--text-muted);">Personal Access Token (PAT)</label>
+                <a href="https://github.com/settings/tokens/new?scopes=repo&description=LeetCode+Sync+Center" target="_blank" style="font-size: 0.72rem; color: var(--accent); text-decoration: none;">Generate Token on GitHub ↗</a>
+              </div>
+              <input type="password" id="profSettingGithubToken" class="search-input" placeholder="Leave blank to keep existing token" style="width: 100%; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <button type="button" class="btn btn-secondary" style="font-size: 0.74rem; padding: 0.3rem 0.6rem;" onclick="testGitHubToken()">Test GitHub PAT</button>
+              <span id="testGithubFeedback" style="font-size: 0.72rem;"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: DATA PORTABILITY & DANGER ZONE -->
+        <div id="profTabDanger" style="display: none;">
+          <div class="sync-setting-box" style="margin-bottom: 0.9rem;">
+            <strong style="font-size: 0.84rem; color: var(--text); display: block; margin-bottom: 0.25rem;">Export Full Account Backup (.JSON)</strong>
+            <p style="font-size: 0.73rem; color: var(--text-dim); margin-bottom: 0.6rem;">
+              Download a portable JSON archive containing all your LeetCode, Codeforces, GeeksforGeeks queues, notes, stars, and stuck reasons (passwords/tokens excluded).
+            </p>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+              <a href="/api/profile/export" class="btn btn-secondary" style="font-size: 0.76rem; padding: 0.35rem 0.7rem;">Download JSON Backup</a>
+              <button type="button" class="btn btn-secondary" style="font-size: 0.76rem; padding: 0.35rem 0.7rem;" onclick="logoutToGuest()">Sign Out of Active Profile</button>
+            </div>
+          </div>
+
+          <div class="sync-setting-box" style="margin-bottom: 0.9rem; border-color: rgba(251, 191, 36, 0.35);">
+            <strong style="font-size: 0.84rem; color: var(--warning); display: block; margin-bottom: 0.25rem;">Reset Practice Progress</strong>
+            <p style="font-size: 0.73rem; color: var(--text-dim); margin-bottom: 0.6rem;">
+              Resets your solved checkboxes, notes, stars, and practice queues back to zero while keeping your profile and linked repos intact.
+            </p>
+            <button type="button" class="btn btn-secondary" style="font-size: 0.76rem; padding: 0.35rem 0.75rem; border-color: rgba(251, 191, 36, 0.45); color: var(--warning);" onclick="resetMyProgress()">Reset My Practice Progress</button>
+          </div>
+
+          <div class="sync-setting-box" id="profDeleteZoneBox" style="border-color: rgba(248, 113, 113, 0.4); background: rgba(248, 113, 113, 0.04);">
+            <strong style="font-size: 0.84rem; color: var(--danger); display: block; margin-bottom: 0.25rem;">Delete Profile Permanently</strong>
+            <div id="profSystemDeleteNote" style="display: none; font-size: 0.74rem; color: var(--text-dim);">
+              System profiles (Owner Admin &amp; Guest Practice) are protected and cannot be self-deleted.
+            </div>
+            <div id="profCustomDeleteControls">
+              <p style="font-size: 0.73rem; color: var(--text-dim); margin-bottom: 0.6rem;">
+                Permanently deletes this profile, all practice progress, queues, and notes. This cannot be undone.
+              </p>
+              <div style="display: flex; flex-direction: column; gap: 0.45rem; margin-bottom: 0.6rem;">
+                <input type="text" id="profDeleteConfirmInput" class="search-input" placeholder="Type DELETE to confirm" style="width: 100%; padding: 0.4rem 0.65rem; font-size: 0.78rem;">
+                <input type="password" id="profDeletePinInput" class="search-input" placeholder="Enter Recovery Passcode (if set)" style="width: 100%; padding: 0.4rem 0.65rem; font-size: 0.78rem; display: none;">
+              </div>
+              <button type="button" class="btn btn-danger" style="font-size: 0.76rem; padding: 0.38rem 0.75rem;" onclick="deleteMyProfile()">Permanently Delete Profile</button>
+            </div>
           </div>
         </div>
 
       </div>
       <div class="modal-footer" style="display: flex; justify-content: flex-end; gap: 0.5rem;">
-        <button class="btn btn-secondary" onclick="closeProfileSettingsModal()">Cancel</button>
-        <button class="btn btn-primary" onclick="saveProfileSettings()">Save Profile & Credentials</button>
+        <button class="btn btn-secondary" onclick="closeProfileSettingsModal()">Close</button>
+        <button class="btn btn-primary" onclick="saveProfileSettings()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Sign In / Restore Profile by Gmail -->
+  <div id="restoreProfileModal" class="modal-overlay" onclick="closeRestoreProfileModal(event)">
+    <div class="modal-card" style="width: 440px; max-width: 95vw;" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h3 style="font-size: 1.05rem; font-weight: 700;">Sign In / Restore Profile</h3>
+          <p style="font-size: 0.76rem; color: var(--text-dim); margin-top: 0.2rem;">
+            Access your private workspace from any device using your linked Gmail &amp; Passcode.
+          </p>
+        </div>
+        <button class="btn btn-ghost" style="padding: 0.2rem 0.5rem;" onclick="closeRestoreProfileModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="margin-bottom: 0.75rem;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Linked Gmail Address</label>
+          <input type="email" id="restoreProfEmail" class="search-input" placeholder="you@gmail.com" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;">
+        </div>
+        <div style="margin-bottom: 0.75rem;">
+          <label style="font-size: 0.78rem; font-weight: 600; color: var(--text);">Recovery Passcode</label>
+          <input type="password" id="restoreProfPin" class="search-input" placeholder="Enter your passcode" style="width: 100%; margin-top: 0.3rem; padding: 0.45rem 0.75rem;" onkeydown="if(event.key==='Enter') submitRestoreProfile()">
+        </div>
+        <div id="restoreProfFeedback" style="font-size: 0.75rem; min-height: 18px; color: var(--danger);"></div>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center;">
+        <a href="javascript:void(0)" onclick="closeRestoreProfileModal(); openNewProfileModal();" style="font-size: 0.76rem; color: var(--primary); text-decoration: none;">Create new instead &rarr;</a>
+        <div style="display: flex; gap: 0.5rem;">
+          <button class="btn btn-secondary" onclick="closeRestoreProfileModal()">Cancel</button>
+          <button class="btn btn-primary" onclick="submitRestoreProfile()">Restore Workspace</button>
+        </div>
       </div>
     </div>
   </div>
@@ -4389,8 +5635,8 @@ HTML_TEMPLATE = """
           <thead>
             <tr>
               <th style="padding: 0.6rem 0.75rem;">User</th>
-              <th style="padding: 0.6rem 0.75rem;">LeetCode / GitHub</th>
-              <th style="padding: 0.6rem 0.75rem; text-align: center;">Practice Solved</th>
+              <th style="padding: 0.6rem 0.75rem;">Handles (LC / CF / GFG)</th>
+              <th style="padding: 0.6rem 0.75rem; text-align: center;">Solved Stats</th>
               <th style="padding: 0.6rem 0.75rem; text-align: right;">Actions</th>
             </tr>
           </thead>
@@ -4407,13 +5653,16 @@ HTML_TEMPLATE = """
                 </div>
               </td>
               <td style="padding: 0.65rem 0.75rem; color: var(--text-muted);">
-                <div><strong>{{ u.leetcode_user }}</strong></div>
-                <div style="font-size: 0.72rem; color: var(--text-dim);">{{ u.github_repo or 'No repo' }}</div>
+                <div><strong>LC: {{ u.leetcode_user or '-' }}</strong></div>
+                <div style="font-size: 0.72rem; color: var(--text-dim);">CF: {{ u.codeforces_handle or '-' }} &bull; GFG: {{ u.gfg_handle or '-' }}</div>
               </td>
               <td style="padding: 0.65rem 0.75rem; text-align: center;">
                 <span style="font-weight: 700; color: {% if u.solved_count > 0 %}var(--success){% else %}var(--text-dim){% endif %};">
-                  {{ u.solved_count }} / {{ u.total_count }}
+                  LC {{ u.solved_count }}/{{ u.total_count }}
                 </span>
+                <div style="font-size: 0.7rem; color: var(--text-dim);">
+                  CF: {{ u.cf_solved_count or 0 }} &bull; GFG: {{ u.gfg_solved_count or 0 }}
+                </div>
               </td>
               <td style="padding: 0.65rem 0.75rem; text-align: right;">
                 <div style="display: inline-flex; gap: 0.35rem;">
@@ -4524,8 +5773,132 @@ HTML_TEMPLATE = """
 
     initTheme();
 
-    // View Switcher (Sheet, Classwork, All Solved)
+    // Platform Switcher (Overview, LeetCode, Codeforces, GeeksforGeeks)
+    function switchPlatform(plat) {
+      localStorage.setItem('active_platform', plat);
+      const overviewEl = document.getElementById('platformOverview');
+      const lcEl = document.getElementById('platformLeetCode');
+      const cfEl = document.getElementById('platformCodeforces');
+      const gfgEl = document.getElementById('platformGfg');
+
+      const btnOv = document.getElementById('platOverviewBtn');
+      const btnLc = document.getElementById('platLeetcodeBtn');
+      const btnCf = document.getElementById('platCodeforcesBtn');
+      const btnGfg = document.getElementById('platGfgBtn');
+
+      [overviewEl, lcEl, cfEl, gfgEl].forEach(el => { if (el) el.style.display = 'none'; });
+      [btnOv, btnLc, btnCf, btnGfg].forEach(b => { if (b) b.classList.remove('active'); });
+
+      if (plat === 'leetcode') {
+        if (lcEl) lcEl.style.display = 'block';
+        if (btnLc) btnLc.classList.add('active');
+      } else if (plat === 'codeforces') {
+        if (cfEl) cfEl.style.display = 'block';
+        if (btnCf) btnCf.classList.add('active');
+      } else if (plat === 'gfg') {
+        if (gfgEl) gfgEl.style.display = 'block';
+        if (btnGfg) btnGfg.classList.add('active');
+      } else {
+        if (overviewEl) overviewEl.style.display = 'block';
+        if (btnOv) btnOv.classList.add('active');
+      }
+    }
+
+    function switchCfSubView(sub) {
+      localStorage.setItem('active_cf_sub', sub);
+      const qSec = document.getElementById('cfQueueSection');
+      const sSec = document.getElementById('cfSolvedSection');
+      const qBtn = document.getElementById('cfSubQueueBtn');
+      const sBtn = document.getElementById('cfSubSolvedBtn');
+      if (qSec) qSec.style.display = sub === 'queue' ? 'block' : 'none';
+      if (sSec) sSec.style.display = sub === 'solved' ? 'block' : 'none';
+      if (qBtn) qBtn.classList.toggle('active', sub === 'queue');
+      if (sBtn) sBtn.classList.toggle('active', sub === 'solved');
+    }
+
+    function switchGfgSubView(sub) {
+      localStorage.setItem('active_gfg_sub', sub);
+      const qSec = document.getElementById('gfgQueueSection');
+      const sSec = document.getElementById('gfgSolvedSection');
+      const qBtn = document.getElementById('gfgSubQueueBtn');
+      const sBtn = document.getElementById('gfgSubSolvedBtn');
+      if (qSec) qSec.style.display = sub === 'queue' ? 'block' : 'none';
+      if (sSec) sSec.style.display = sub === 'solved' ? 'block' : 'none';
+      if (qBtn) qBtn.classList.toggle('active', sub === 'queue');
+      if (sBtn) sBtn.classList.toggle('active', sub === 'solved');
+    }
+
+    const VELOCITY_DATASETS = {
+      combined: {{ heatmap|tojson }},
+      lc: {{ heatmap_lc|tojson }},
+      cf: {{ heatmap_cf|tojson }}
+    };
+
+    function switchVelocitySource(src, el) {
+      const data = VELOCITY_DATASETS[src] || VELOCITY_DATASETS.combined;
+      document.querySelectorAll('.vel-source-btn').forEach(b => b.classList.remove('active'));
+      if (el) el.classList.add('active');
+
+      const badge = document.getElementById('velStreakBadge');
+      if (badge) badge.innerHTML = `Streak: <strong>${data.current_streak} Days</strong>`;
+
+      const pills = document.querySelectorAll('.activity-stats-pills .activity-pill strong');
+      if (pills.length >= 5) {
+        pills[0].innerText = `${data.current_streak} Days`;
+        pills[1].innerText = `${data.longest_streak} Days`;
+        pills[2].innerText = `${data.peak_day_velocity} / Day`;
+        pills[3].innerText = `${data.active_days}`;
+        pills[4].innerText = `${data.total_submissions_6m}`;
+      }
+
+      const barsWrap = document.querySelector('.velocity-bars-container');
+      if (barsWrap) {
+        let html = '<div class="velocity-baseline"></div>';
+        (data.weekly_bars || []).forEach(b => {
+          const curCls = b.is_current ? ' is-current' : '';
+          const barCls = b.count >= 10 ? ' high' : (b.count === 0 ? ' zero' : '');
+          const valStr = b.count > 0 ? b.count : '·';
+          html += `<div class="velocity-col${curCls}" title="${b.label}: ${b.count} solved across ${b.active_days} active day(s)">
+            <span class="velocity-val">${valStr}</span>
+            <div class="velocity-bar${barCls}" style="height: ${b.bar_percent}%;"></div>
+            <span class="velocity-label">${b.short_label}</span>
+          </div>`;
+        });
+        barsWrap.innerHTML = html;
+      }
+
+      const vFooter = document.querySelector('.velocity-footer');
+      if (vFooter) {
+        const avg = data.active_days > 0 ? (data.total_submissions_6m / data.active_days).toFixed(1) : '0';
+        const curW = (data.weekly_bars && data.weekly_bars.length) ? data.weekly_bars[data.weekly_bars.length - 1].count : 0;
+        vFooter.innerHTML = `<span>Recent Average: <strong>${avg}</strong> problems / active day</span>
+          <span style="color: var(--accent);">Current Week: <strong>${curW}</strong> solved</span>`;
+      }
+
+      const sprintGrid = document.querySelector('.sprint-grid');
+      if (sprintGrid) {
+        let sHtml = '';
+        let sum30 = 0, days30 = 0;
+        (data.daily_sprint || []).forEach(d => {
+          if (d.count > 0) { sum30 += d.count; days30++; }
+          sHtml += `<div class="sprint-col${d.is_today ? ' is-today' : ''}" title="${d.count > 0 ? d.count + ' solved on ' + d.formatted : 'Rest day on ' + d.formatted}">
+            <span class="sprint-initial">${d.day_initial}</span>
+            <span class="sprint-num">${d.day_num}</span>
+            <div class="sprint-badge ${d.count > 0 ? 'active' : 'rest'}">${d.count > 0 ? d.count : '&ndash;'}</div>
+          </div>`;
+        });
+        sprintGrid.innerHTML = sHtml;
+        const sFooter = document.querySelector('.sprint-footer');
+        if (sFooter) {
+          sFooter.innerHTML = `<span>Last 30 Days: <strong>${sum30}</strong> problems solved across <strong>${days30}</strong> practice days</span>
+            <span style="color: var(--success); font-weight: 600;">Active Streak: ${data.current_streak} Days</span>`;
+        }
+      }
+    }
+
+    // View Switcher (Sheet, Classwork, All Solved inside LeetCode)
     function switchView(view) {
+      switchPlatform('leetcode');
       localStorage.setItem('active_view', view);
       const sheetSec = document.getElementById('sectionSheet');
       const cwSec = document.getElementById('sectionClasswork');
@@ -4614,10 +5987,19 @@ HTML_TEMPLATE = """
       const reason = document.getElementById('stuckModalReasonInput').value.trim();
 
       try {
-        const res = await fetch('/api/mark_not_able_to_solve', {
+        let url = '/api/mark_not_able_to_solve';
+        let body = { sr_no: activeStuckSrNo, reason, scope: activeStuckScope };
+        if (activeStuckScope === 'cf') {
+          url = '/api/cf/queue/mark_stuck';
+          body = { id: activeStuckSrNo, reason };
+        } else if (activeStuckScope === 'gfg') {
+          url = '/api/gfg/queue/mark_stuck';
+          body = { slug: activeStuckSrNo, reason };
+        }
+        const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sr_no: activeStuckSrNo, reason, scope: activeStuckScope })
+          body: JSON.stringify(body)
         });
         const data = await res.json();
         if (data.success) {
@@ -4633,10 +6015,17 @@ HTML_TEMPLATE = """
     async function resetStuckStatus() {
       if (!activeStuckSrNo) return;
       try {
-        const url = activeStuckScope === 'sheet' ? '/api/toggle_status' : '/api/classwork/toggle_status';
-        const body = activeStuckScope === 'sheet' 
+        let url = activeStuckScope === 'sheet' ? '/api/toggle_status' : '/api/classwork/toggle_status';
+        let body = activeStuckScope === 'sheet' 
           ? { sr_no: activeStuckSrNo, status: 'Remaining' }
           : { id: activeStuckSrNo, status: 'Remaining', stuck_reason: '' };
+        if (activeStuckScope === 'cf') {
+          url = '/api/cf/queue/mark_stuck';
+          body = { id: activeStuckSrNo, reset: true };
+        } else if (activeStuckScope === 'gfg') {
+          url = '/api/gfg/queue/mark_stuck';
+          body = { slug: activeStuckSrNo, reset: true };
+        }
 
         const res = await fetch(url, {
           method: 'POST',
@@ -4841,10 +6230,18 @@ HTML_TEMPLATE = """
     }
 
     window.addEventListener('DOMContentLoaded', () => {
+      const activePlat = localStorage.getItem('active_platform') || 'overview';
       const activeView = localStorage.getItem('active_view');
-      if (activeView) {
+      if (activePlat === 'leetcode' && activeView) {
         switchView(activeView);
+      } else {
+        switchPlatform(activePlat);
       }
+      const cfSub = localStorage.getItem('active_cf_sub') || 'queue';
+      switchCfSubView(cfSub);
+      const gfgSub = localStorage.getItem('active_gfg_sub') || 'queue';
+      switchGfgSubView(gfgSub);
+
       const savedActTab = localStorage.getItem('active_activity_tab');
       if (savedActTab) {
         switchActTab(savedActTab);
@@ -4901,6 +6298,18 @@ HTML_TEMPLATE = """
       document.getElementById('notesDrawer').classList.add('active');
     }
 
+    function openPlatformNotesDrawer(scope, key, title) {
+      activeNoteSrNo = key;
+      activeNoteScope = scope;
+      document.getElementById('drawerProbTitle').innerText = title;
+      const rowId = scope === 'cf' ? `cfq-row-${key}` : `gfgq-row-${key}`;
+      const row = document.getElementById(rowId);
+      const existingNotes = row ? (row.getAttribute('data-notes') || '') : '';
+      document.getElementById('notesTextarea').value = existingNotes;
+      document.getElementById('drawerOverlay').classList.add('active');
+      document.getElementById('notesDrawer').classList.add('active');
+    }
+
     function closeNotesDrawer() {
       document.getElementById('drawerOverlay').classList.remove('active');
       document.getElementById('notesDrawer').classList.remove('active');
@@ -4911,8 +6320,15 @@ HTML_TEMPLATE = """
       if (!activeNoteSrNo) return;
       const notes = document.getElementById('notesTextarea').value.trim();
       try {
-        const url = activeNoteScope === 'sheet' ? '/api/save_notes' : '/api/classwork/save_notes';
-        const body = activeNoteScope === 'sheet' ? { sr_no: activeNoteSrNo, notes } : { id: activeNoteSrNo, notes };
+        let url = activeNoteScope === 'sheet' ? '/api/save_notes' : '/api/classwork/save_notes';
+        let body = activeNoteScope === 'sheet' ? { sr_no: activeNoteSrNo, notes } : { id: activeNoteSrNo, notes };
+        if (activeNoteScope === 'cf') {
+          url = '/api/cf/queue/save_notes';
+          body = { id: activeNoteSrNo, notes };
+        } else if (activeNoteScope === 'gfg') {
+          url = '/api/gfg/queue/save_notes';
+          body = { slug: activeNoteSrNo, notes };
+        }
         const res = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -4920,8 +6336,9 @@ HTML_TEMPLATE = """
         });
         const data = await res.json();
         if (data.success) {
-          if (activeNoteScope === 'sheet') {
-            const row = document.getElementById(`row-${activeNoteSrNo}`);
+          let rowId = activeNoteScope === 'sheet' ? `row-${activeNoteSrNo}` : (activeNoteScope === 'cf' ? `cfq-row-${activeNoteSrNo}` : (activeNoteScope === 'gfg' ? `gfgq-row-${activeNoteSrNo}` : ''));
+          if (rowId) {
+            const row = document.getElementById(rowId);
             if (row) {
               row.setAttribute('data-notes', notes);
               const noteBtn = row.querySelector('.note-btn');
@@ -5534,21 +6951,35 @@ HTML_TEMPLATE = """
 
     async function submitNewProfile() {
       const name = document.getElementById('newProfName').value.trim();
+      const email = document.getElementById('newProfEmail')?.value.trim() || '';
+      const pin = document.getElementById('newProfPin')?.value.trim() || '';
       const leetcode = document.getElementById('newProfLeetcode').value.trim();
       const github = document.getElementById('newProfGithub').value.trim();
+      const cfHandle = document.getElementById('newProfCfHandle')?.value.trim() || '';
+      const cfRepo = document.getElementById('newProfCfRepo')?.value.trim() || '';
+      const gfgHandle = document.getElementById('newProfGfgHandle')?.value.trim() || '';
+      const gfgRepo = document.getElementById('newProfGfgRepo')?.value.trim() || '';
+      const defLang = document.getElementById('newProfLang')?.value || 'java';
       const sess = document.getElementById('newProfLeetcodeSession')?.value.trim() || '';
       const csrf = document.getElementById('newProfLeetcodeCsrf')?.value.trim() || '';
       const ghToken = document.getElementById('newProfGithubToken')?.value.trim() || '';
 
-      if (!name || !leetcode) {
-        showToast('Please enter both your display name and LeetCode handle', false);
+      if (!name || (!leetcode && !cfHandle && !gfgHandle)) {
+        showToast('Please enter your display name and at least one platform username', false);
         return;
       }
 
       const payload = {
         name: name,
+        email: email,
+        profile_pin: pin,
         leetcode_user: leetcode,
-        github_repo: github
+        github_repo: github,
+        codeforces_handle: cfHandle,
+        cf_github_repo: cfRepo,
+        gfg_handle: gfgHandle,
+        gfg_github_repo: gfgRepo,
+        default_language: defLang
       };
       if (sess) payload.leetcode_session = sess;
       if (csrf) payload.leetcode_csrf = csrf;
@@ -5572,10 +7003,21 @@ HTML_TEMPLATE = """
       }
     }
 
-    // ================= PROFILE SETTINGS & AUTHENTICATION =================
-    function openProfileSettingsModal() {
+    // ================= PROFILE SETTINGS, GMAIL & ACCOUNT MANAGEMENT =================
+    function switchProfileModalTab(tab) {
+      const tabs = ['identity', 'linked', 'danger'];
+      tabs.forEach(t => {
+        const el = document.getElementById('profTab' + t.charAt(0).toUpperCase() + t.slice(1));
+        const btn = document.getElementById('profTabBtn' + t.charAt(0).toUpperCase() + t.slice(1));
+        if (el) el.style.display = (t === tab) ? 'block' : 'none';
+        if (btn) btn.classList.toggle('active', t === tab);
+      });
+    }
+
+    function openProfileSettingsModal(defaultTab = 'identity') {
       const menu = document.getElementById('profileDropdownMenu');
       if (menu) menu.classList.remove('active');
+      switchProfileModalTab(defaultTab);
       document.getElementById('profileSettingsModal').classList.add('active');
       loadProfileSettingsData();
     }
@@ -5591,12 +7033,50 @@ HTML_TEMPLATE = """
         const data = await res.json();
         if (data.success && data.profile) {
           const p = data.profile;
-          const nameInp = document.getElementById('profSettingName');
-          const userInp = document.getElementById('profSettingLeetcode');
-          const repoInp = document.getElementById('profSettingGithub');
-          if (nameInp) nameInp.value = p.name || '';
-          if (userInp) userInp.value = p.leetcode_user || '';
-          if (repoInp) repoInp.value = p.github_repo || '';
+          const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val || ''; };
+          setVal('profSettingName', p.name);
+          setVal('profSettingBio', p.bio);
+          setVal('profSettingEmail', p.email);
+          setVal('profSettingLeetcode', p.leetcode_user);
+          setVal('profSettingGithub', p.github_repo);
+          setVal('profSettingCfHandle', p.codeforces_handle);
+          setVal('profSettingCfRepo', p.cf_github_repo);
+          setVal('profSettingGfgHandle', p.gfg_handle);
+          setVal('profSettingGfgRepo', p.gfg_github_repo);
+          setVal('profSettingDefaultLang', p.default_language || 'java');
+
+          const gmailBadge = document.getElementById('profGmailBadge');
+          const unlinkBtn = document.getElementById('btnUnlinkGmail');
+          if (gmailBadge) {
+            if (p.email) {
+              gmailBadge.innerText = p.google_linked ? 'Google Verified' : 'Gmail Linked';
+              gmailBadge.className = 'badge badge-solved';
+              if (unlinkBtn) unlinkBtn.style.display = 'inline-flex';
+            } else {
+              gmailBadge.innerText = 'Not Linked';
+              gmailBadge.className = 'badge badge-remaining';
+              if (unlinkBtn) unlinkBtn.style.display = 'none';
+            }
+          }
+
+          const pinTxt = document.getElementById('profPinStatusText');
+          if (pinTxt) {
+            pinTxt.innerText = p.has_pin ? 'Recovery Passcode is active (enter new to change)' : 'No Recovery Passcode set yet';
+            pinTxt.style.color = p.has_pin ? 'var(--success)' : 'var(--text-dim)';
+          }
+
+          // Danger zone visibility for system vs custom profiles
+          const sysNote = document.getElementById('profSystemDeleteNote');
+          const custCtrl = document.getElementById('profCustomDeleteControls');
+          const delPinInp = document.getElementById('profDeletePinInput');
+          if (p.is_system) {
+            if (sysNote) sysNote.style.display = 'block';
+            if (custCtrl) custCtrl.style.display = 'none';
+          } else {
+            if (sysNote) sysNote.style.display = 'none';
+            if (custCtrl) custCtrl.style.display = 'block';
+            if (delPinInp) delPinInp.style.display = p.has_pin ? 'block' : 'none';
+          }
 
           const lcBadge = document.getElementById('profLeetcodeBadge');
           if (lcBadge) {
@@ -5639,22 +7119,38 @@ HTML_TEMPLATE = """
 
     async function saveProfileSettings() {
       const name = document.getElementById('profSettingName')?.value.trim() || '';
+      const bio = document.getElementById('profSettingBio')?.value.trim() || '';
+      const email = document.getElementById('profSettingEmail')?.value.trim() || '';
+      const pin = document.getElementById('profSettingPin')?.value.trim() || '';
       const leetcode = document.getElementById('profSettingLeetcode')?.value.trim() || '';
       const github = document.getElementById('profSettingGithub')?.value.trim() || '';
+      const cfHandle = document.getElementById('profSettingCfHandle')?.value.trim() || '';
+      const cfRepo = document.getElementById('profSettingCfRepo')?.value.trim() || '';
+      const gfgHandle = document.getElementById('profSettingGfgHandle')?.value.trim() || '';
+      const gfgRepo = document.getElementById('profSettingGfgRepo')?.value.trim() || '';
+      const defLang = document.getElementById('profSettingDefaultLang')?.value || 'java';
       const sess = document.getElementById('profSettingLeetcodeSession')?.value.trim() || '';
       const csrf = document.getElementById('profSettingLeetcodeCsrf')?.value.trim() || '';
       const ghToken = document.getElementById('profSettingGithubToken')?.value.trim() || '';
 
-      if (!name || !leetcode) {
-        showToast('Display Name and LeetCode Handle are required', false);
+      if (!name) {
+        showToast('Display Name is required', false);
         return;
       }
 
       const payload = {
         name: name,
+        bio: bio,
+        email: email,
         leetcode_user: leetcode,
-        github_repo: github
+        github_repo: github,
+        codeforces_handle: cfHandle,
+        cf_github_repo: cfRepo,
+        gfg_handle: gfgHandle,
+        gfg_github_repo: gfgRepo,
+        default_language: defLang
       };
+      if (pin) payload.profile_pin = pin;
       if (sess) payload.leetcode_session = sess;
       if (csrf) payload.leetcode_csrf = csrf;
       if (ghToken) payload.github_token = ghToken;
@@ -5667,7 +7163,7 @@ HTML_TEMPLATE = """
         });
         const data = await res.json();
         if (data.success) {
-          showToast('Profile & credentials updated successfully');
+          showToast('Account settings updated successfully');
           closeProfileSettingsModal();
           setTimeout(() => location.reload(), 400);
         } else {
@@ -5675,6 +7171,107 @@ HTML_TEMPLATE = """
         }
       } catch (err) {
         showToast('Error updating profile: ' + err, false);
+      }
+    }
+
+    async function unlinkGmail() {
+      if (!confirm('Unlink your Gmail address from this profile?')) return;
+      try {
+        const res = await fetch('/api/profile/unlink_gmail', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Gmail unlinked');
+          loadProfileSettingsData();
+        }
+      } catch (e) { showToast('Error unlinking Gmail', false); }
+    }
+
+    async function logoutToGuest() {
+      try {
+        const res = await fetch('/api/profile/logout', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Signed out to Guest mode');
+          setTimeout(() => location.reload(), 350);
+        }
+      } catch (e) { showToast('Error signing out', false); }
+    }
+
+    async function resetMyProgress() {
+      if (!confirm('Reset ALL solved statuses, notes, stars, and practice queues to zero? Your profile and repos will remain intact.')) return;
+      try {
+        const res = await fetch('/api/profile/reset_progress', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Practice progress reset cleanly');
+          setTimeout(() => location.reload(), 500);
+        } else {
+          showToast(data.error || 'Reset failed', false);
+        }
+      } catch (e) { showToast('Error resetting progress', false); }
+    }
+
+    async function deleteMyProfile() {
+      const conf = document.getElementById('profDeleteConfirmInput')?.value.trim() || '';
+      const pin = document.getElementById('profDeletePinInput')?.value.trim() || '';
+      if (conf.toUpperCase() !== 'DELETE') {
+        showToast('Type DELETE in the confirmation box first', false);
+        return;
+      }
+      try {
+        const res = await fetch('/api/profile/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ confirm: conf, pin })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Profile permanently deleted');
+          setTimeout(() => location.reload(), 500);
+        } else {
+          showToast(data.error || 'Could not delete profile', false);
+        }
+      } catch (e) { showToast('Network error deleting profile', false); }
+    }
+
+    function openRestoreProfileModal() {
+      const menu = document.getElementById('profileDropdownMenu');
+      if (menu) menu.classList.remove('active');
+      document.getElementById('restoreProfileModal')?.classList.add('active');
+      const fb = document.getElementById('restoreProfFeedback');
+      if (fb) fb.innerText = '';
+    }
+
+    function closeRestoreProfileModal(e) {
+      if (e && e.target !== e.currentTarget) return;
+      document.getElementById('restoreProfileModal')?.classList.remove('active');
+    }
+
+    async function submitRestoreProfile() {
+      const email = document.getElementById('restoreProfEmail')?.value.trim() || '';
+      const pin = document.getElementById('restoreProfPin')?.value.trim() || '';
+      const fb = document.getElementById('restoreProfFeedback');
+      if (!email || !pin) {
+        if (fb) fb.innerText = 'Enter your linked Gmail and Recovery Passcode';
+        return;
+      }
+      try {
+        const res = await fetch('/api/profiles/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, pin })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Welcome back, ${data.profile.name}!`);
+          closeRestoreProfileModal();
+          setTimeout(() => location.reload(), 400);
+        } else {
+          if (fb) fb.innerText = data.error || 'Invalid Gmail or passcode';
+          showToast(data.error || 'Restore failed', false);
+        }
+      } catch (e) {
+        if (fb) fb.innerText = 'Network error';
       }
     }
 
@@ -6081,6 +7678,419 @@ HTML_TEMPLATE = """
         showToast('Network error while committing', false);
       }
     }
+
+    async function commitPlatformProblem(platform, identifier, slug, link, title, topic, difficulty, lang = '') {
+      showToast(`Creating ${platform.toUpperCase()} solution files & pushing to GitHub...`);
+      try {
+        const res = await fetch('/api/github/commit_problem', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ platform, identifier, slug, link, title, topic, difficulty, lang })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Committed ${data.folder} to repo!`);
+          setTimeout(() => location.reload(), 600);
+        } else if (data.needs_token || data.needs_auth || data.needs_repo) {
+          showToast(data.error || 'Please configure repo / PAT in Profile Settings', false);
+          openProfileSettingsModal();
+        } else {
+          showToast(data.error || 'Failed to commit', false);
+        }
+      } catch (err) {
+        showToast('Network error while committing', false);
+      }
+    }
+
+    async function syncAllPlatforms() {
+      const btn = document.getElementById('syncAllBtn');
+      if (btn) { btn.disabled = true; btn.innerText = 'Syncing All...'; }
+      try {
+        const res = await fetch('/api/sync_all', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Synced all configured platforms & GitHub repos!');
+          setTimeout(() => location.reload(), 700);
+        } else {
+          showToast(data.error || 'Sync failed', false);
+        }
+      } catch (e) {
+        showToast('Network error syncing all platforms', false);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = 'Sync All'; }
+      }
+    }
+
+    async function syncPlatformGithub(platform, btn) {
+      const orig = btn ? btn.innerText : '';
+      if (btn) { btn.disabled = true; btn.innerText = 'Syncing...'; }
+      try {
+        const res = await fetch('/api/sync_github', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ platform })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Repo synchronized (${data.count} folders matched)`);
+          setTimeout(() => location.reload(), 600);
+        } else {
+          showToast(data.error || 'Failed to sync repo', false);
+        }
+      } catch (e) {
+        showToast('Network error syncing repo', false);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = orig; }
+      }
+    }
+
+    // ================= CODEFORCES ACTIONS & FILTERS =================
+    async function syncCodeforces() {
+      const btn = document.getElementById('cfSyncBtn');
+      if (btn) { btn.disabled = true; btn.innerText = 'Syncing CF...'; }
+      try {
+        const res = await fetch('/api/cf/sync', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Codeforces synced! ${data.solved_count} solved problems loaded.`);
+          setTimeout(() => location.reload(), 600);
+        } else if (data.needs_handle) {
+          showToast(data.error, false);
+          openProfileSettingsModal();
+          setTimeout(() => { document.getElementById('profSettingCfHandle')?.focus(); }, 350);
+        } else {
+          showToast(data.error || 'Codeforces sync failed', false);
+        }
+      } catch (e) {
+        showToast('Network error syncing Codeforces', false);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = 'Sync Codeforces'; }
+      }
+    }
+
+    async function addCfProblem() {
+      const inp = document.getElementById('cfProblemInput');
+      const btn = document.getElementById('cfAddBtn');
+      const msg = document.getElementById('cfStatusMsg');
+      const q = inp ? inp.value.trim() : '';
+      if (!q) { showToast('Enter a Codeforces ID like 1950A or problem URL', false); return; }
+
+      if (btn) { btn.disabled = true; btn.innerText = 'Adding...'; }
+      try {
+        const res = await fetch('/api/cf/queue/add', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: q })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Added ${data.problem.id} - ${data.problem.title}`);
+          setTimeout(() => location.reload(), 450);
+        } else {
+          if (msg) { msg.style.display = 'block'; msg.style.color = 'var(--danger)'; msg.innerText = data.error; }
+          showToast(data.error || 'Failed to add CF problem', false);
+        }
+      } catch (e) {
+        showToast('Network error', false);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = '+ Add to Queue'; }
+      }
+    }
+
+    async function generateCfLadder() {
+      const minR = parseInt(document.getElementById('cfLadderMin')?.value || '800');
+      const maxR = parseInt(document.getElementById('cfLadderMax')?.value || '1200');
+      const tag = document.getElementById('cfLadderTag')?.value || 'all';
+      const count = parseInt(document.getElementById('cfLadderCount')?.value || '15');
+      const btn = document.getElementById('cfGenBtn');
+
+      if (btn) { btn.disabled = true; btn.innerText = 'Generating...'; }
+      try {
+        const res = await fetch('/api/cf/queue/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ min_rating: Math.min(minR, maxR), max_rating: Math.max(minR, maxR), tag, count })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Added ${data.added} unsolved Codeforces problems to your ladder!`);
+          setTimeout(() => location.reload(), 500);
+        } else {
+          showToast(data.error || 'Could not generate ladder', false);
+        }
+      } catch (e) {
+        showToast('Network error generating ladder', false);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = 'Generate Ladder'; }
+      }
+    }
+
+    async function toggleCfStatus(id, btn) {
+      const cur = btn.querySelector('.status-text').innerText;
+      const next = cur === 'Already solved' ? 'Remaining' : 'Already solved';
+      try {
+        const res = await fetch('/api/cf/queue/toggle_status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, status: next })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`${id} marked ${next}`);
+          setTimeout(() => location.reload(), 300);
+        }
+      } catch (e) { showToast('Error updating status', false); }
+    }
+
+    async function toggleCfStar(id, btn) {
+      try {
+        const res = await fetch('/api/cf/queue/toggle_star', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id })
+        });
+        const data = await res.json();
+        if (data.success) {
+          btn.classList.toggle('active', data.starred);
+          const row = document.getElementById(`cfq-row-${id}`);
+          if (row) row.setAttribute('data-starred', data.starred ? 'true' : 'false');
+          showToast(data.starred ? 'Starred' : 'Unstarred');
+        }
+      } catch (e) { showToast('Error toggling star', false); }
+    }
+
+    async function deleteCfProblem(id, title) {
+      if (!confirm(`Remove ${id} (${title}) from Codeforces queue?`)) return;
+      try {
+        const res = await fetch('/api/cf/queue/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id })
+        });
+        const data = await res.json();
+        if (data.success) {
+          document.getElementById(`cfq-row-${id}`)?.remove();
+          showToast(`Removed ${id}`);
+        }
+      } catch (e) { showToast('Error removing item', false); }
+    }
+
+    let cfQStatus = 'all';
+    function setCfQueueStatus(val, el) {
+      cfQStatus = val;
+      document.querySelectorAll('[data-cfq-filter="status"]').forEach(b => b.classList.remove('active'));
+      if (el) el.classList.add('active');
+      filterCfQueueTable();
+    }
+    function filterCfQueueTable() {
+      const q = (document.getElementById('cfQueueSearch')?.value || '').toLowerCase().trim();
+      const rows = document.querySelectorAll('#cfQueueTableBody tr');
+      let vis = 0;
+      rows.forEach(r => {
+        const st = r.getAttribute('data-status');
+        const star = r.getAttribute('data-starred') === 'true';
+        const name = r.getAttribute('data-name') || '';
+        const tags = r.getAttribute('data-tags') || '';
+        const matchSt = (cfQStatus === 'all') || (cfQStatus === 'starred' ? star : st === cfQStatus);
+        const matchQ = !q || name.includes(q) || tags.includes(q);
+        const show = matchSt && matchQ;
+        r.style.display = show ? '' : 'none';
+        if (show) vis++;
+      });
+      const empty = document.getElementById('cfQueueNoResults');
+      if (empty) empty.style.display = (rows.length > 0 && vis === 0) ? 'block' : 'none';
+    }
+
+    let cfSBand = 'all', cfSGh = 'all';
+    function setCfSolvedBand(val, el) {
+      cfSBand = val;
+      document.querySelectorAll('[data-cfs-filter="band"]').forEach(b => b.classList.remove('active'));
+      if (el) el.classList.add('active');
+      filterCfSolvedTable();
+    }
+    function setCfSolvedGh(val, el) {
+      cfSGh = val;
+      document.querySelectorAll('[data-cfs-filter="gh"]').forEach(b => b.classList.remove('active'));
+      if (el) el.classList.add('active');
+      filterCfSolvedTable();
+    }
+    function filterCfSolvedTable() {
+      const q = (document.getElementById('cfSolvedSearch')?.value || '').toLowerCase().trim();
+      const tag = (document.getElementById('cfSolvedTagSelect')?.value || 'all').toLowerCase();
+      const rows = document.querySelectorAll('#cfSolvedTableBody tr');
+      let vis = 0;
+      rows.forEach(r => {
+        const band = r.getAttribute('data-band') || '';
+        const gh = r.getAttribute('data-gh') || '';
+        const tags = r.getAttribute('data-tags') || '';
+        const name = r.getAttribute('data-name') || '';
+        const show = (cfSBand === 'all' || band === cfSBand) &&
+                     (cfSGh === 'all' || gh === cfSGh) &&
+                     (tag === 'all' || tags.includes(tag)) &&
+                     (!q || name.includes(q) || tags.includes(q));
+        r.style.display = show ? '' : 'none';
+        if (show) vis++;
+      });
+      const empty = document.getElementById('cfSolvedNoResults');
+      if (empty) empty.style.display = (rows.length > 0 && vis === 0) ? 'block' : 'none';
+    }
+
+    // ================= GEEKSFORGEEKS ACTIONS & FILTERS =================
+    async function syncGfg() {
+      const btn = document.getElementById('gfgSyncBtn');
+      if (btn) { btn.disabled = true; btn.innerText = 'Syncing GFG...'; }
+      try {
+        const res = await fetch('/api/gfg/sync', { method: 'POST' });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`GeeksforGeeks synced! ${data.solved_count} solved problems loaded.`);
+          setTimeout(() => location.reload(), 600);
+        } else if (data.needs_handle) {
+          showToast(data.error, false);
+          openProfileSettingsModal();
+          setTimeout(() => { document.getElementById('profSettingGfgHandle')?.focus(); }, 350);
+        } else {
+          showToast(data.error || 'GFG sync unavailable right now (manual queue still works!)', false);
+        }
+      } catch (e) {
+        showToast('Network error syncing GeeksforGeeks', false);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = 'Sync GFG'; }
+      }
+    }
+
+    async function addGfgProblem() {
+      const inp = document.getElementById('gfgProblemInput');
+      const diffSel = document.getElementById('gfgAddDiffSelect');
+      const btn = document.getElementById('gfgAddBtn');
+      const q = inp ? inp.value.trim() : '';
+      const diff = diffSel ? diffSel.value : '';
+      if (!q) { showToast('Enter a GFG URL or problem title', false); return; }
+
+      if (btn) { btn.disabled = true; btn.innerText = 'Adding...'; }
+      try {
+        const res = await fetch('/api/gfg/queue/add', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: q, difficulty: diff })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Added "${data.problem.title}" to GFG queue`);
+          setTimeout(() => location.reload(), 450);
+        } else {
+          showToast(data.error || 'Failed to add GFG problem', false);
+        }
+      } catch (e) {
+        showToast('Network error', false);
+      } finally {
+        if (btn) { btn.disabled = false; btn.innerText = '+ Add GFG Problem'; }
+      }
+    }
+
+    async function toggleGfgStatus(slug, btn) {
+      const cur = btn.querySelector('.status-text').innerText;
+      const next = cur === 'Already solved' ? 'Remaining' : 'Already solved';
+      try {
+        const res = await fetch('/api/gfg/queue/toggle_status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug, status: next })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(`Updated status to ${next}`);
+          setTimeout(() => location.reload(), 300);
+        }
+      } catch (e) { showToast('Error updating status', false); }
+    }
+
+    async function toggleGfgStar(slug, btn) {
+      try {
+        const res = await fetch('/api/gfg/queue/toggle_star', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug })
+        });
+        const data = await res.json();
+        if (data.success) {
+          btn.classList.toggle('active', data.starred);
+          const row = document.getElementById(`gfgq-row-${slug}`);
+          if (row) row.setAttribute('data-starred', data.starred ? 'true' : 'false');
+          showToast(data.starred ? 'Starred' : 'Unstarred');
+        }
+      } catch (e) { showToast('Error toggling star', false); }
+    }
+
+    async function deleteGfgProblem(slug, title) {
+      if (!confirm(`Remove "${title}" from GFG queue?`)) return;
+      try {
+        const res = await fetch('/api/gfg/queue/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug })
+        });
+        const data = await res.json();
+        if (data.success) {
+          document.getElementById(`gfgq-row-${slug}`)?.remove();
+          showToast(`Removed "${title}"`);
+        }
+      } catch (e) { showToast('Error removing item', false); }
+    }
+
+    let gfgQStatus = 'all';
+    function setGfgQueueStatus(val, el) {
+      gfgQStatus = val;
+      document.querySelectorAll('[data-gfgq-filter="status"]').forEach(b => b.classList.remove('active'));
+      if (el) el.classList.add('active');
+      filterGfgQueueTable();
+    }
+    function filterGfgQueueTable() {
+      const q = (document.getElementById('gfgQueueSearch')?.value || '').toLowerCase().trim();
+      const rows = document.querySelectorAll('#gfgQueueTableBody tr');
+      let vis = 0;
+      rows.forEach(r => {
+        const st = r.getAttribute('data-status');
+        const star = r.getAttribute('data-starred') === 'true';
+        const name = r.getAttribute('data-name') || '';
+        const show = ((gfgQStatus === 'all') || (gfgQStatus === 'starred' ? star : st === gfgQStatus)) && (!q || name.includes(q));
+        r.style.display = show ? '' : 'none';
+        if (show) vis++;
+      });
+      const empty = document.getElementById('gfgQueueNoResults');
+      if (empty) empty.style.display = (rows.length > 0 && vis === 0) ? 'block' : 'none';
+    }
+
+    let gfgSDiff = 'all', gfgSGh = 'all';
+    function setGfgSolvedDiff(val, el) {
+      gfgSDiff = val;
+      document.querySelectorAll('[data-gfgs-filter="diff"]').forEach(b => b.classList.remove('active'));
+      if (el) el.classList.add('active');
+      filterGfgSolvedTable();
+    }
+    function setGfgSolvedGh(val, el) {
+      gfgSGh = val;
+      document.querySelectorAll('[data-gfgs-filter="gh"]').forEach(b => b.classList.remove('active'));
+      if (el) el.classList.add('active');
+      filterGfgSolvedTable();
+    }
+    function filterGfgSolvedTable() {
+      const q = (document.getElementById('gfgSolvedSearch')?.value || '').toLowerCase().trim();
+      const rows = document.querySelectorAll('#gfgSolvedTableBody tr');
+      let vis = 0;
+      rows.forEach(r => {
+        const diff = r.getAttribute('data-diff') || '';
+        const gh = r.getAttribute('data-gh') || '';
+        const name = r.getAttribute('data-name') || '';
+        const show = (gfgSDiff === 'all' || diff === gfgSDiff) &&
+                     (gfgSGh === 'all' || gh === gfgSGh) &&
+                     (!q || name.includes(q));
+        r.style.display = show ? '' : 'none';
+        if (show) vis++;
+      });
+      const empty = document.getElementById('gfgSolvedNoResults');
+      if (empty) empty.style.display = (rows.length > 0 && vis === 0) ? 'block' : 'none';
+    }
   </script>
 
 </body>
@@ -6319,13 +8329,19 @@ def index():
         for pid, p in profiles.items():
             p_store = load_store(pid)
             p_solved = sum(1 for item in p_store if item.get('account_status') == 'Already solved')
+            p_cf_solved = len(load_cf_solved(pid))
+            p_gfg_solved = len(load_gfg_solved(pid))
             admin_directory.append({
                 'id': pid,
                 'name': p.get('name', pid),
                 'leetcode_user': p.get('leetcode_user', ''),
+                'codeforces_handle': p.get('codeforces_handle', ''),
+                'gfg_handle': p.get('gfg_handle', ''),
                 'github_repo': p.get('github_repo', ''),
                 'solved_count': p_solved,
                 'total_count': len(p_store),
+                'cf_solved_count': p_cf_solved,
+                'gfg_solved_count': p_gfg_solved,
                 'is_admin': p.get('is_admin', False) or pid == 'tamanna',
                 'created_at': p.get('created_at', 'Existing')
             })
@@ -6333,10 +8349,149 @@ def index():
 
     top_topics = all_topics_counts.most_common(12)
 
+    # ================= CODEFORCES DATA =================
+    cf_handle = cur_profile.get('codeforces_handle', '').strip()
+    cf_repo = get_platform_github_repo('cf')
+    cf_info = load_cf_info()
+    cf_github_map = load_platform_github_map('cf')
+    cf_queue = load_cf_queue()
+    cf_solved = load_cf_solved()
+    cf_solved_ids = {str(x.get('id', '')).upper() for x in cf_solved}
+
+    cf_queue_solved = 0
+    cf_queue_not_able = 0
+    cf_queue_gh_synced = 0
+    for q in cf_queue:
+        qid_low = str(q.get('id', '')).lower()
+        qslug = str(q.get('slug', '')).lower()
+        gh_hit = cf_github_map.get(qid_low) or cf_github_map.get(qslug)
+        if str(q.get('id', '')).upper() in cf_solved_ids and q.get('account_status') != 'Not able to solve':
+            q['account_status'] = 'Already solved'
+        st = q.get('account_status', 'Remaining')
+        if st == 'Already solved':
+            cf_queue_solved += 1
+        elif st == 'Not able to solve':
+            cf_queue_not_able += 1
+        if gh_hit:
+            q['gh_status'] = 'in_repo'
+            q['gh_url'] = gh_hit['url']
+            q['gh_folder'] = gh_hit['folder']
+            cf_queue_gh_synced += 1
+        else:
+            q['gh_status'] = 'missing' if st == 'Already solved' else 'none'
+            q['gh_url'] = ''
+            q['gh_folder'] = ''
+
+    cf_solved_gh_synced = 0
+    cf_solved_gh_missing = 0
+    cf_lang_counts = Counter()
+    cf_tag_counts = Counter()
+    for s in cf_solved:
+        sid_low = str(s.get('id', '')).lower()
+        sslug = str(s.get('slug', '')).lower()
+        gh_hit = cf_github_map.get(sid_low) or cf_github_map.get(sslug)
+        s['gh_info'] = gh_hit
+        if gh_hit:
+            cf_solved_gh_synced += 1
+        else:
+            cf_solved_gh_missing += 1
+        s['lang_clean'] = s.get('lang') or 'Java'
+        cf_lang_counts[s['lang_clean']] += 1
+        for tg in (s.get('tags') or ['Algorithms']):
+            cf_tag_counts[tg.title()] += 1
+        r = s.get('rating')
+        if not r:
+            s['rating_band'] = 'unrated'
+        elif r < 1200:
+            s['rating_band'] = '800-1199'
+        elif r < 1600:
+            s['rating_band'] = '1200-1599'
+        elif r < 2000:
+            s['rating_band'] = '1600-1999'
+        else:
+            s['rating_band'] = '2000+'
+
+    # ================= GEEKSFORGEEKS DATA =================
+    gfg_handle = cur_profile.get('gfg_handle', '').strip()
+    gfg_repo = get_platform_github_repo('gfg')
+    gfg_info = load_gfg_info()
+    gfg_github_map = load_platform_github_map('gfg')
+    gfg_queue = load_gfg_queue()
+    gfg_solved = load_gfg_solved()
+    gfg_solved_slugs = {str(x.get('slug', '')).lower() for x in gfg_solved}
+
+    gfg_queue_solved = 0
+    gfg_queue_not_able = 0
+    gfg_queue_gh_synced = 0
+    for q in gfg_queue:
+        qslug = str(q.get('slug', '')).lower()
+        gh_hit = gfg_github_map.get(qslug) or gfg_github_map.get(f"gfg-{qslug}")
+        if qslug in gfg_solved_slugs and q.get('account_status') != 'Not able to solve':
+            q['account_status'] = 'Already solved'
+        st = q.get('account_status', 'Remaining')
+        if st == 'Already solved':
+            gfg_queue_solved += 1
+        elif st == 'Not able to solve':
+            gfg_queue_not_able += 1
+        if gh_hit:
+            q['gh_status'] = 'in_repo'
+            q['gh_url'] = gh_hit['url']
+            q['gh_folder'] = gh_hit['folder']
+            gfg_queue_gh_synced += 1
+        else:
+            q['gh_status'] = 'missing' if st == 'Already solved' else 'none'
+            q['gh_url'] = ''
+            q['gh_folder'] = ''
+
+    gfg_solved_gh_synced = 0
+    gfg_solved_gh_missing = 0
+    gfg_diff_counts = {'School': 0, 'Basic': 0, 'Easy': 0, 'Medium': 0, 'Hard': 0}
+    for s in gfg_solved:
+        sslug = str(s.get('slug', '')).lower()
+        gh_hit = gfg_github_map.get(sslug) or gfg_github_map.get(f"gfg-{sslug}")
+        s['gh_info'] = gh_hit
+        if gh_hit:
+            gfg_solved_gh_synced += 1
+        else:
+            gfg_solved_gh_missing += 1
+        d_lbl = str(s.get('difficulty', 'Medium')).title()
+        if d_lbl not in gfg_diff_counts:
+            d_lbl = 'Medium'
+        s['difficulty'] = d_lbl
+        gfg_diff_counts[d_lbl] += 1
+
+    default_language = normalize_lang_key(cur_profile.get('default_language', 'java'))
+
     return render_template_string(
         HTML_TEMPLATE,
         github_repo=active_repo,
         leetcode_user=active_user,
+        cf_handle=cf_handle,
+        cf_github_repo=cf_repo,
+        cf_info=cf_info,
+        cf_queue=cf_queue,
+        cf_solved=cf_solved,
+        cf_queue_solved=cf_queue_solved,
+        cf_queue_not_able=cf_queue_not_able,
+        cf_queue_gh_synced=cf_queue_gh_synced,
+        cf_solved_gh_synced=cf_solved_gh_synced,
+        cf_solved_gh_missing=cf_solved_gh_missing,
+        cf_lang_counts=cf_lang_counts,
+        cf_top_tags=cf_tag_counts.most_common(12),
+        cf_all_tags=sorted(list(cf_tag_counts.keys())),
+        gfg_handle=gfg_handle,
+        gfg_github_repo=gfg_repo,
+        gfg_info=gfg_info,
+        gfg_queue=gfg_queue,
+        gfg_solved=gfg_solved,
+        gfg_queue_solved=gfg_queue_solved,
+        gfg_queue_not_able=gfg_queue_not_able,
+        gfg_queue_gh_synced=gfg_queue_gh_synced,
+        gfg_solved_gh_synced=gfg_solved_gh_synced,
+        gfg_solved_gh_missing=gfg_solved_gh_missing,
+        gfg_diff_counts=gfg_diff_counts,
+        default_language=default_language,
+        lang_config=LANG_CONFIG,
         active_profile=cur_profile,
         all_profiles=visible_profiles,
         admin_directory=admin_directory,
@@ -6366,10 +8521,13 @@ def index():
         all_extra_count=len(all_solved) - all_in_sheet_count,
         all_solved_gh_synced=all_solved_gh_synced,
         all_solved_gh_missing=all_solved_gh_missing,
-        heatmap=get_heatmap_data(),
+        heatmap=get_heatmap_data('combined'),
+        heatmap_lc=get_heatmap_data('lc'),
+        heatmap_cf=get_heatmap_data('cf'),
         sync_settings=load_sync_settings(),
         creds=get_profile_credentials(),
-        has_github_token=bool(get_profile_github_token())
+        has_github_token=bool(get_profile_github_token()),
+        google_client_id=os.environ.get('GOOGLE_CLIENT_ID', '').strip()
     )
 
 @app.route('/api/admin/login', methods=['POST'])
@@ -6410,6 +8568,7 @@ def api_admin_users():
         users_list.append({
             'id': pid,
             'name': p.get('name', pid),
+            'email': p.get('email', ''),
             'leetcode_user': p.get('leetcode_user', ''),
             'github_repo': p.get('github_repo', ''),
             'solved_count': p_solved,
@@ -6431,10 +8590,7 @@ def api_admin_delete_user():
     profiles, active_id = load_profiles()
     if pid in profiles:
         del profiles[pid]
-        s_file = get_store_file_for(pid)
-        if s_file.exists():
-            try: s_file.unlink()
-            except Exception: pass
+        _cleanup_profile_files(pid)
         save_profiles(profiles, active_id='tamanna')
         return jsonify({'success': True, 'message': f'Profile {pid} deleted'})
     return jsonify({'success': False, 'error': 'Profile not found'}), 404
@@ -6491,8 +8647,20 @@ def api_get_profile():
         'profile': {
             'id': p['id'],
             'name': p['name'],
-            'leetcode_user': p['leetcode_user'],
+            'email': p.get('email', ''),
+            'bio': p.get('bio', ''),
+            'google_linked': bool(p.get('google_sub')),
+            'has_pin': bool(p.get('profile_pin_hash')),
+            'is_system': p['id'] in ('tamanna', 'guest'),
+            'is_admin': bool(p.get('is_admin', False) or p['id'] == 'tamanna'),
+            'created_at': p.get('created_at', ''),
+            'leetcode_user': p.get('leetcode_user', ''),
             'github_repo': p.get('github_repo', ''),
+            'codeforces_handle': p.get('codeforces_handle', ''),
+            'cf_github_repo': p.get('cf_github_repo', ''),
+            'gfg_handle': p.get('gfg_handle', ''),
+            'gfg_github_repo': p.get('gfg_github_repo', ''),
+            'default_language': normalize_lang_key(p.get('default_language', 'java')),
             'has_leetcode': creds['has_leetcode'],
             'has_github': creds['has_github'],
             'masked_leetcode_session': (creds['leetcode_session'][:6] + '...' + creds['leetcode_session'][-4:]) if creds['leetcode_session'] else '',
@@ -6511,10 +8679,38 @@ def api_update_profile():
     p = profiles[pid]
     if 'name' in data and data['name'].strip():
         p['name'] = data['name'].strip()
+    if 'email' in data:
+        new_email = data['email'].strip().lower()
+        if new_email:
+            if not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', new_email):
+                return jsonify({'success': False, 'error': 'Please enter a valid email address'}), 400
+            for opid, op in profiles.items():
+                if opid != pid and op.get('email', '').strip().lower() == new_email:
+                    return jsonify({'success': False, 'error': 'This Gmail/email is already linked to another profile'}), 400
+        p['email'] = new_email
+        if not new_email:
+            p['google_sub'] = ''
+    if 'bio' in data:
+        p['bio'] = data['bio'].strip()[:160]
+    if 'profile_pin' in data and data['profile_pin'].strip():
+        raw_pin = data['profile_pin'].strip()
+        if len(raw_pin) < 4:
+            return jsonify({'success': False, 'error': 'Recovery Passcode must be at least 4 characters'}), 400
+        p['profile_pin_hash'] = hash_profile_pin(raw_pin)
     if 'leetcode_user' in data and data['leetcode_user'].strip():
         p['leetcode_user'] = data['leetcode_user'].strip()
     if 'github_repo' in data:
         p['github_repo'] = data['github_repo'].strip()
+    if 'codeforces_handle' in data:
+        p['codeforces_handle'] = data['codeforces_handle'].strip()
+    if 'cf_github_repo' in data:
+        p['cf_github_repo'] = data['cf_github_repo'].strip()
+    if 'gfg_handle' in data:
+        p['gfg_handle'] = data['gfg_handle'].strip()
+    if 'gfg_github_repo' in data:
+        p['gfg_github_repo'] = data['gfg_github_repo'].strip()
+    if 'default_language' in data:
+        p['default_language'] = normalize_lang_key(data['default_language'])
 
     if 'leetcode_session' in data and data['leetcode_session'].strip():
         p['leetcode_session'] = data['leetcode_session'].strip()
@@ -6530,7 +8726,203 @@ def api_update_profile():
             update_env_variable('GITHUB_TOKEN', data['github_token'].strip())
 
     save_profiles(profiles, active_id=pid)
-    return jsonify({'success': True, 'profile': p})
+    safe_p = {k: v for k, v in p.items() if k not in ('profile_pin_hash', 'leetcode_session', 'leetcode_csrf', 'github_token')}
+    return jsonify({'success': True, 'profile': safe_p})
+
+@app.route('/api/profile/unlink_gmail', methods=['POST'])
+def api_unlink_gmail():
+    profiles, _ = load_profiles()
+    pid = get_current_profile_id()
+    if pid not in profiles:
+        return jsonify({'success': False, 'error': 'Profile not found'}), 404
+    profiles[pid]['email'] = ''
+    profiles[pid]['google_sub'] = ''
+    save_profiles(profiles, active_id=pid)
+    return jsonify({'success': True, 'message': 'Gmail unlinked from profile'})
+
+@app.route('/api/profile/logout', methods=['POST'])
+def api_profile_logout():
+    resp = jsonify({'success': True, 'message': 'Signed out to Guest profile'})
+    resp.set_cookie('active_profile', 'guest', max_age=30*24*3600, path='/')
+    if is_admin_authenticated():
+        resp.set_cookie('admin_token', '', max_age=0, path='/')
+        resp.set_cookie('admin_logged_out', 'true', max_age=30*24*3600, path='/')
+    return resp
+
+@app.route('/api/profile/reset_progress', methods=['POST'])
+def api_profile_reset_progress():
+    pid = get_current_profile_id()
+    probs = load_store(pid)
+    for item in probs:
+        item['account_status'] = 'Remaining'
+        item['status'] = 'Remaining'
+        item['matched_by'] = ''
+        item['starred'] = False
+        item['notes'] = ''
+        item['stuck_reason'] = ''
+    save_store(probs, pid)
+    save_classwork([], pid)
+    save_cf_queue([], pid)
+    save_gfg_queue([], pid)
+    return jsonify({'success': True, 'message': 'All practice queues and sheet progress reset to 0'})
+
+@app.route('/api/profile/delete', methods=['POST'])
+def api_profile_self_delete():
+    pid = get_current_profile_id()
+    if pid in ('tamanna', 'guest'):
+        return jsonify({'success': False, 'error': 'System profiles (Admin & Guest) cannot be self-deleted.'}), 400
+
+    data = request.json or {}
+    confirm_text = str(data.get('confirm', '')).strip()
+    profiles, _ = load_profiles()
+    if pid not in profiles:
+        return jsonify({'success': False, 'error': 'Profile not found'}), 404
+
+    p = profiles[pid]
+    if confirm_text.upper() != 'DELETE' and confirm_text.lower() != p.get('name', '').strip().lower():
+        return jsonify({'success': False, 'error': 'Please type DELETE to confirm permanent account deletion.'}), 400
+
+    if p.get('profile_pin_hash'):
+        pin_input = data.get('pin', '').strip()
+        if not verify_profile_pin(pin_input, p.get('profile_pin_hash')):
+            return jsonify({'success': False, 'error': 'Incorrect Recovery Passcode'}), 403
+
+    del profiles[pid]
+    _cleanup_profile_files(pid)
+    save_profiles(profiles, active_id='guest')
+
+    resp = jsonify({'success': True, 'message': f"Profile '{p.get('name')}' permanently deleted."})
+    resp.set_cookie('active_profile', 'guest', max_age=30*24*3600, path='/')
+    return resp
+
+@app.route('/api/profile/export', methods=['GET'])
+def api_profile_export():
+    p = get_current_profile()
+    pid = p['id']
+    safe_profile = {k: v for k, v in p.items() if k not in ('profile_pin_hash', 'leetcode_session', 'leetcode_csrf', 'github_token')}
+    backup = {
+        'exported_at': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'profile': safe_profile,
+        'leetcode_sheet': load_store(pid),
+        'leetcode_classwork': load_classwork(pid),
+        'codeforces_queue': load_cf_queue(pid),
+        'codeforces_solved': load_cf_solved(pid),
+        'gfg_queue': load_gfg_queue(pid),
+        'gfg_solved': load_gfg_solved(pid)
+    }
+    return Response(
+        json.dumps(backup, indent=2),
+        mimetype='application/json',
+        headers={'Content-Disposition': f'attachment; filename={pid}_synccenter_backup.json'}
+    )
+
+@app.route('/api/profiles/restore', methods=['POST'])
+def api_restore_profile_by_email():
+    data = request.json or {}
+    email = data.get('email', '').strip().lower()
+    pin = data.get('pin', '').strip()
+    if not email or not pin:
+        return jsonify({'success': False, 'error': 'Linked Gmail address and Recovery Passcode are required'}), 400
+
+    profiles, _ = load_profiles()
+    matched_pid = None
+    for pid, prof in profiles.items():
+        if prof.get('email', '').strip().lower() == email:
+            matched_pid = pid
+            break
+
+    if not matched_pid:
+        return jsonify({'success': False, 'error': 'Invalid Gmail or Recovery Passcode'}), 401
+
+    prof = profiles[matched_pid]
+    if not prof.get('profile_pin_hash'):
+        return jsonify({'success': False, 'error': 'This profile has a linked Gmail but no Recovery Passcode set yet.'}), 400
+
+    if not verify_profile_pin(pin, prof.get('profile_pin_hash')):
+        return jsonify({'success': False, 'error': 'Invalid Gmail or Recovery Passcode'}), 401
+
+    if matched_pid == 'tamanna' and not is_admin_authenticated():
+        return jsonify({'success': False, 'error': 'Owner Master Profile requires Admin PIN login.'}), 403
+
+    save_profiles(profiles, active_id=matched_pid)
+    resp = jsonify({'success': True, 'active_id': matched_pid, 'profile': {'id': matched_pid, 'name': prof.get('name')}})
+    resp.set_cookie('active_profile', matched_pid, max_age=30*24*3600, path='/')
+    return resp
+
+@app.route('/api/profiles/google_auth', methods=['POST'])
+def api_profiles_google_auth():
+    client_id = os.environ.get('GOOGLE_CLIENT_ID', '').strip()
+    if not client_id:
+        return jsonify({'success': False, 'error': 'Google OAuth Client ID is not configured on this server.'}), 400
+
+    data = request.json or {}
+    id_token = data.get('credential', '').strip()
+    mode = data.get('mode', 'signin')  # 'link' or 'signin'
+    if not id_token:
+        return jsonify({'success': False, 'error': 'Missing Google credential token'}), 400
+
+    try:
+        import requests as req_lib
+        r = req_lib.get('https://oauth2.googleapis.com/tokeninfo', params={'id_token': id_token}, timeout=10)
+        if r.status_code != 200:
+            return jsonify({'success': False, 'error': 'Google token verification failed'}), 401
+        info = r.json()
+        if info.get('aud') != client_id or info.get('email_verified') not in (True, 'true'):
+            return jsonify({'success': False, 'error': 'Invalid Google token audience or unverified email'}), 401
+
+        email = info.get('email', '').strip().lower()
+        sub = info.get('sub', '').strip()
+        g_name = info.get('name', '').strip() or email.split('@')[0]
+    except Exception as e:
+        return jsonify({'success': False, 'error': f'Google verification error: {e}'}), 500
+
+    profiles, _ = load_profiles()
+    if mode == 'link':
+        pid = get_current_profile_id()
+        for opid, op in profiles.items():
+            if opid != pid and op.get('email', '').strip().lower() == email:
+                return jsonify({'success': False, 'error': 'This Gmail is already linked to another profile'}), 400
+        profiles[pid]['email'] = email
+        profiles[pid]['google_sub'] = sub
+        save_profiles(profiles, active_id=pid)
+        return jsonify({'success': True, 'email': email, 'message': f'Google account {email} linked!'})
+
+    # Sign in or create new profile from verified Google account
+    found_pid = None
+    for pid, prof in profiles.items():
+        if prof.get('google_sub') == sub or (email and prof.get('email', '').strip().lower() == email):
+            found_pid = pid
+            break
+
+    if found_pid:
+        if found_pid == 'tamanna' and not is_admin_authenticated():
+            return jsonify({'success': False, 'error': 'Admin PIN required to open Tamanna master profile'}), 403
+        profiles[found_pid]['google_sub'] = sub
+        save_profiles(profiles, active_id=found_pid)
+        resp = jsonify({'success': True, 'active_id': found_pid, 'profile': {'id': found_pid, 'name': profiles[found_pid]['name']}})
+        resp.set_cookie('active_profile', found_pid, max_age=30*24*3600, path='/')
+        return resp
+
+    new_pid = re.sub(r'[^a-zA-Z0-9_-]', '', g_name.lower().replace(' ', '_')) or f"user_{int(time.time())}"
+    if new_pid in profiles:
+        new_pid = f"{new_pid}_{int(time.time()) % 10000}"
+    profiles[new_pid] = _normalize_profile_fields({
+        'id': new_pid,
+        'name': g_name,
+        'email': email,
+        'google_sub': sub,
+        'leetcode_user': email.split('@')[0],
+        'github_repo': '',
+        'default_language': 'java',
+        'is_default': False,
+        'is_admin': False,
+        'created_at': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    })
+    save_profiles(profiles, active_id=new_pid)
+    load_store(new_pid)
+    resp = jsonify({'success': True, 'active_id': new_pid, 'profile': {'id': new_pid, 'name': g_name}})
+    resp.set_cookie('active_profile', new_pid, max_age=30*24*3600, path='/')
+    return resp
 
 @app.route('/api/profile/test_leetcode', methods=['POST'])
 def api_test_leetcode():
@@ -6600,24 +8992,51 @@ def api_test_github():
 def api_create_profile():
     data = request.json or {}
     name = data.get('name', '').strip()
+    email = data.get('email', '').strip().lower()
+    profile_pin = data.get('profile_pin', '').strip()
     leetcode_user = data.get('leetcode_user', '').strip()
     github_repo = data.get('github_repo', '').strip()
+    codeforces_handle = data.get('codeforces_handle', '').strip()
+    cf_github_repo = data.get('cf_github_repo', '').strip()
+    gfg_handle = data.get('gfg_handle', '').strip()
+    gfg_github_repo = data.get('gfg_github_repo', '').strip()
+    default_language = normalize_lang_key(data.get('default_language', 'java'))
     leetcode_session = data.get('leetcode_session', '').strip()
     leetcode_csrf = data.get('leetcode_csrf', '').strip()
     github_token = data.get('github_token', '').strip()
 
-    if not name or not leetcode_user:
-        return jsonify({'success': False, 'error': 'Name and LeetCode username are required'}), 400
+    if not name or not (leetcode_user or codeforces_handle or gfg_handle):
+        return jsonify({'success': False, 'error': 'Display name and at least one platform username (LeetCode, Codeforces, or GFG) are required'}), 400
+
+    profiles, _ = load_profiles()
+    if email:
+        if not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
+            return jsonify({'success': False, 'error': 'Please enter a valid Gmail/email address'}), 400
+        for op in profiles.values():
+            if op.get('email', '').strip().lower() == email:
+                return jsonify({'success': False, 'error': 'That Gmail is already linked to an existing profile. Use Sign In / Restore instead.'}), 400
 
     pid = re.sub(r'[^a-zA-Z0-9_-]', '', name.lower().replace(' ', '_')) or f"user_{int(time.time())}"
-    profiles, _ = load_profiles()
-    
+    if pid in profiles:
+        pid = f"{pid}_{int(time.time()) % 10000}"
+
+    handle_base = leetcode_user or codeforces_handle or gfg_handle or pid
     profiles[pid] = {
         'id': pid,
         'name': name,
-        'leetcode_user': leetcode_user,
-        'github_repo': github_repo or f"{leetcode_user}/Programming-Abstractions",
+        'email': email,
+        'bio': '',
+        'google_sub': '',
+        'profile_pin_hash': hash_profile_pin(profile_pin) if profile_pin else '',
+        'leetcode_user': leetcode_user or handle_base,
+        'github_repo': github_repo or f"{handle_base}/Programming-Abstractions",
+        'codeforces_handle': codeforces_handle,
+        'cf_github_repo': cf_github_repo,
+        'gfg_handle': gfg_handle,
+        'gfg_github_repo': gfg_github_repo,
+        'default_language': default_language,
         'is_default': False,
+        'is_admin': False,
         'leetcode_session': leetcode_session,
         'leetcode_csrf': leetcode_csrf,
         'github_token': github_token,
@@ -6628,7 +9047,8 @@ def api_create_profile():
     # Initialize sheet for the user
     load_store(pid)
 
-    resp = jsonify({'success': True, 'active_id': pid, 'profile': profiles[pid]})
+    safe_p = {k: v for k, v in profiles[pid].items() if k not in ('profile_pin_hash', 'leetcode_session', 'leetcode_csrf', 'github_token')}
+    resp = jsonify({'success': True, 'active_id': pid, 'profile': safe_p})
     resp.set_cookie('active_profile', pid, max_age=30*24*3600, path='/')
     return resp
 
@@ -6935,8 +9355,17 @@ def export_markdown():
 @app.route('/api/sync_github', methods=['POST'])
 def api_sync_github():
     try:
-        gh_map = refresh_github_map()
-        return jsonify({'success': True, 'count': len(gh_map)})
+        data = request.json or {} if request.is_json else {}
+        platform = data.get('platform', 'all')
+        counts = {}
+        if platform in ('all', 'lc'):
+            counts['lc'] = len(refresh_platform_github_map_for('lc'))
+        if platform in ('all', 'cf') and get_platform_github_repo('cf'):
+            counts['cf'] = len(refresh_platform_github_map_for('cf'))
+        if platform in ('all', 'gfg') and get_platform_github_repo('gfg'):
+            counts['gfg'] = len(refresh_platform_github_map_for('gfg'))
+        total_cnt = sum(counts.values())
+        return jsonify({'success': True, 'count': total_cnt, 'counts': counts})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -7082,10 +9511,28 @@ def api_webhook_sync():
 @app.route('/api/github/commit_problem', methods=['POST'])
 def api_github_commit_problem():
     data = request.json or {}
+    platform = data.get('platform', 'lc').strip().lower()
+    identifier = str(data.get('identifier', '')).strip()
     slug = data.get('slug', '').strip()
     link = data.get('link', '').strip()
-    if not slug and link:
-        slug = checker.slug_from_url(link)
+
+    if platform == 'lc':
+        if not slug and link:
+            slug = checker.slug_from_url(link)
+    elif platform == 'cf':
+        if not slug and data.get('title'):
+            slug = re.sub(r'[^a-z0-9]+', '-', data['title'].lower()).strip('-')
+        if not identifier and link:
+            m = re.search(r'(?:problemset/problem|contest)/(\d+)/(?:problem/)?([A-Za-z]\d*)', link)
+            if m:
+                identifier = f"{m.group(1)}{m.group(2).upper()}"
+    elif platform == 'gfg':
+        if not slug and link:
+            m = re.search(r'geeksforgeeks\.org/problems/([^/?#]+)', link, re.IGNORECASE)
+            if m:
+                slug = m.group(1).lower()
+        if not slug and data.get('title'):
+            slug = re.sub(r'[^a-z0-9]+', '-', data['title'].lower()).strip('-')
 
     if not slug:
         return jsonify({'success': False, 'error': 'Problem slug is required'}), 400
@@ -7093,6 +9540,8 @@ def api_github_commit_problem():
     title = data.get('title', slug.replace('-', ' ').title())
     topic = data.get('topic', 'DSA')
     difficulty = data.get('difficulty', 'Medium')
+    cur = get_current_profile()
+    lang = data.get('lang') or cur.get('default_language', 'java')
 
     creds = get_profile_credentials()
     token = creds['github_token']
@@ -7105,17 +9554,433 @@ def api_github_commit_problem():
             'error': 'GitHub Personal Access Token is required to push solution files into your repository. Please add your PAT in Profile Settings.'
         }), 400
 
-    repo = get_profile_github_repo()
-    succ, msg = commit_problem_to_github(slug, title, topic, difficulty, token, repo)
-    if succ:
+    repo = get_platform_github_repo(platform)
+    if not repo:
+        plat_label = {'lc': 'LeetCode', 'cf': 'Codeforces', 'gfg': 'GeeksforGeeks'}.get(platform, platform)
+        return jsonify({
+            'success': False,
+            'needs_repo': True,
+            'error': f'Please configure your {plat_label} GitHub repository in Profile Settings before committing.'
+        }), 400
+
+    if platform == 'lc':
+        details, _ = fetch_problem_details(slug)
         all_cache = load_all_problems_cache()
         slug_to_id = {v['slug']: int(v['id']) for v in all_cache.values() if 'slug' in v and 'id' in v}
-        num = slug_to_id.get(slug, 0)
-        folder = f"{num:04d}-{slug}" if num else slug
-        folder_url = f"https://github.com/{repo}/tree/main/{folder}"
+        identifier = str((details.get('number') if details else None) or slug_to_id.get(slug) or 0)
+        desc_html = details.get('content', '') if details else ''
+        desc_clean = re.sub(r'</?(p|div|ul|ol|li)[^>]*>', '\n', desc_html)
+        desc_clean = re.sub(r'<[^>]+>', '', desc_clean).strip()
+        link = link or f"https://leetcode.com/problems/{slug}/"
+    else:
+        desc_clean = ""
+
+    succ, msg, folder, folder_url = commit_platform_problem_to_github(
+        platform=platform,
+        identifier=identifier,
+        slug=slug,
+        title=title,
+        topic=topic,
+        difficulty=difficulty,
+        link=link,
+        token=token,
+        repo=repo,
+        lang=lang,
+        desc_text=desc_clean,
+    )
+    if succ:
+        refresh_platform_github_map_for(platform)
         return jsonify({'success': True, 'message': msg, 'folder': folder, 'url': folder_url})
     else:
         return jsonify({'success': False, 'error': msg}), 500
+
+# ================= CODEFORCES API ROUTES =================
+
+@app.route('/api/cf/sync', methods=['POST'])
+def api_cf_sync():
+    data = request.json or {} if request.is_json else {}
+    cur = get_current_profile()
+    handle = data.get('handle', '').strip() or cur.get('codeforces_handle', '').strip()
+    if not handle:
+        return jsonify({
+            'success': False,
+            'needs_handle': True,
+            'error': 'Please enter your Codeforces handle in Profile Settings first.'
+        }), 400
+
+    res, err = fetch_cf_user_data(handle)
+    if err:
+        return jsonify({'success': False, 'error': err}), 400
+
+    save_cf_info(res['user_info'])
+    save_cf_solved(res['solved'])
+
+    # Update queue status automatically for matching solved problems
+    solved_ids = {str(x['id']).upper() for x in res['solved']}
+    queue = load_cf_queue()
+    for q in queue:
+        if str(q.get('id', '')).upper() in solved_ids and q.get('account_status') != 'Not able to solve':
+            q['account_status'] = 'Already solved'
+    save_cf_queue(queue)
+
+    # Refresh CF GitHub repo if configured
+    if get_platform_github_repo('cf'):
+        refresh_platform_github_map_for('cf')
+
+    return jsonify({
+        'success': True,
+        'user_info': res['user_info'],
+        'solved_count': len(res['solved'])
+    })
+
+@app.route('/api/cf/queue/add', methods=['POST'])
+def api_cf_queue_add():
+    data = request.json or {}
+    query = data.get('query', '').strip()
+    if not query:
+        return jsonify({'success': False, 'error': 'Please enter a Codeforces problem ID (e.g. 1950A) or URL'}), 400
+
+    details, err = fetch_cf_problem_details(query)
+    if err or not details:
+        return jsonify({'success': False, 'error': err or 'Problem not found'}), 404
+
+    queue = load_cf_queue()
+    for existing in queue:
+        if str(existing.get('id', '')).upper() == str(details['id']).upper():
+            return jsonify({'success': False, 'error': f"Problem {details['id']} ({details['title']}) is already in your Codeforces queue."}), 400
+
+    solved_ids = {str(x.get('id', '')).upper() for x in load_cf_solved()}
+    status = 'Already solved' if str(details['id']).upper() in solved_ids else 'Remaining'
+
+    new_item = {
+        'id': details['id'],
+        'contest_id': details.get('contest_id', 0),
+        'index': details.get('index', ''),
+        'title': details['title'],
+        'slug': details['slug'],
+        'link': details['link'],
+        'rating': details.get('rating'),
+        'tags': details.get('tags', []),
+        'topic': details.get('topic', 'Algorithms'),
+        'account_status': status,
+        'starred': False,
+        'notes': '',
+        'stuck_reason': '',
+        'added_at': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    }
+    queue.insert(0, new_item)
+    save_cf_queue(queue)
+    return jsonify({'success': True, 'problem': new_item})
+
+@app.route('/api/cf/queue/generate', methods=['POST'])
+def api_cf_queue_generate():
+    data = request.json or {}
+    min_r = int(data.get('min_rating', 800) or 800)
+    max_r = int(data.get('max_rating', 1200) or 1200)
+    tag = str(data.get('tag', '')).strip()
+    count = min(50, max(5, int(data.get('count', 15) or 15)))
+
+    queue = load_cf_queue()
+    solved_ids = {str(x.get('id', '')).upper() for x in load_cf_solved()}
+    queued_ids = {str(x.get('id', '')).upper() for x in queue}
+    exclude = solved_ids | queued_ids
+
+    picked = generate_cf_ladder(min_rating=min_r, max_rating=max_r, tag=tag, count=count, exclude_ids=exclude)
+    if not picked:
+        return jsonify({'success': False, 'error': 'No matching unsolved problems found for that rating/tag range.'}), 404
+
+    now_str = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    added = 0
+    for p in picked:
+        queue.append({
+            'id': p['id'],
+            'contest_id': p.get('contest_id', 0),
+            'index': p.get('index', ''),
+            'title': p['title'],
+            'slug': p['slug'],
+            'link': p['link'],
+            'rating': p.get('rating'),
+            'tags': p.get('tags', []),
+            'topic': p.get('topic', 'Algorithms'),
+            'account_status': 'Remaining',
+            'starred': False,
+            'notes': '',
+            'stuck_reason': '',
+            'added_at': now_str
+        })
+        added += 1
+
+    save_cf_queue(queue)
+    return jsonify({'success': True, 'added': added, 'total': len(queue)})
+
+@app.route('/api/cf/queue/toggle_status', methods=['POST'])
+def api_cf_queue_toggle():
+    data = request.json or {}
+    pid = str(data.get('id', '')).upper()
+    new_status = data.get('status')
+    queue = load_cf_queue()
+    for q in queue:
+        if str(q.get('id', '')).upper() == pid:
+            cur = q.get('account_status', 'Remaining')
+            q['account_status'] = new_status or ('Remaining' if cur == 'Already solved' else 'Already solved')
+            if q['account_status'] != 'Not able to solve':
+                q['stuck_reason'] = ''
+            save_cf_queue(queue)
+            return jsonify({'success': True, 'status': q['account_status']})
+    return jsonify({'success': False, 'error': 'Problem not found in queue'}), 404
+
+@app.route('/api/cf/queue/toggle_star', methods=['POST'])
+def api_cf_queue_star():
+    data = request.json or {}
+    pid = str(data.get('id', '')).upper()
+    queue = load_cf_queue()
+    for q in queue:
+        if str(q.get('id', '')).upper() == pid:
+            q['starred'] = not q.get('starred', False)
+            save_cf_queue(queue)
+            return jsonify({'success': True, 'starred': q['starred']})
+    return jsonify({'success': False, 'error': 'Not found'}), 404
+
+@app.route('/api/cf/queue/save_notes', methods=['POST'])
+def api_cf_queue_notes():
+    data = request.json or {}
+    pid = str(data.get('id', '')).upper()
+    notes = data.get('notes', '')
+    queue = load_cf_queue()
+    for q in queue:
+        if str(q.get('id', '')).upper() == pid:
+            q['notes'] = notes
+            save_cf_queue(queue)
+            return jsonify({'success': True})
+    return jsonify({'success': False, 'error': 'Not found'}), 404
+
+@app.route('/api/cf/queue/mark_stuck', methods=['POST'])
+def api_cf_queue_stuck():
+    data = request.json or {}
+    pid = str(data.get('id', '')).upper()
+    reason = data.get('reason', '').strip()
+    is_reset = data.get('reset', False)
+    queue = load_cf_queue()
+    for q in queue:
+        if str(q.get('id', '')).upper() == pid:
+            if is_reset:
+                q['account_status'] = 'Remaining'
+                q['stuck_reason'] = ''
+            else:
+                q['account_status'] = 'Not able to solve'
+                q['stuck_reason'] = reason
+            save_cf_queue(queue)
+            return jsonify({'success': True, 'status': q['account_status']})
+    return jsonify({'success': False, 'error': 'Not found'}), 404
+
+@app.route('/api/cf/queue/delete', methods=['POST'])
+def api_cf_queue_delete():
+    data = request.json or {}
+    pid = str(data.get('id', '')).upper()
+    queue = [q for q in load_cf_queue() if str(q.get('id', '')).upper() != pid]
+    save_cf_queue(queue)
+    return jsonify({'success': True})
+
+# ================= GEEKSFORGEEKS API ROUTES =================
+
+@app.route('/api/gfg/sync', methods=['POST'])
+def api_gfg_sync():
+    data = request.json or {} if request.is_json else {}
+    cur = get_current_profile()
+    handle = data.get('handle', '').strip() or cur.get('gfg_handle', '').strip()
+    if not handle:
+        return jsonify({
+            'success': False,
+            'needs_handle': True,
+            'error': 'Please enter your GeeksforGeeks handle in Profile Settings first.'
+        }), 400
+
+    res, err = fetch_gfg_user_data(handle)
+    if err or not res:
+        return jsonify({'success': False, 'error': err or 'Failed to sync GFG profile'}), 400
+
+    save_gfg_info(res['user_info'])
+    save_gfg_solved(res['solved'])
+
+    solved_slugs = {str(x['slug']).lower() for x in res['solved']}
+    queue = load_gfg_queue()
+    for q in queue:
+        if str(q.get('slug', '')).lower() in solved_slugs and q.get('account_status') != 'Not able to solve':
+            q['account_status'] = 'Already solved'
+    save_gfg_queue(queue)
+
+    if get_platform_github_repo('gfg'):
+        refresh_platform_github_map_for('gfg')
+
+    return jsonify({
+        'success': True,
+        'user_info': res['user_info'],
+        'solved_count': len(res['solved'])
+    })
+
+@app.route('/api/gfg/queue/add', methods=['POST'])
+def api_gfg_queue_add():
+    data = request.json or {}
+    query = data.get('query', '').strip()
+    custom_diff = data.get('difficulty', '').strip()
+    if not query:
+        return jsonify({'success': False, 'error': 'Please enter a GeeksforGeeks problem URL, slug, or title'}), 400
+
+    details, err = fetch_gfg_problem_details(query)
+    if err or not details:
+        return jsonify({'success': False, 'error': err or 'Could not parse problem'}), 400
+
+    if custom_diff in ('School', 'Basic', 'Easy', 'Medium', 'Hard'):
+        details['difficulty'] = custom_diff
+
+    queue = load_gfg_queue()
+    for existing in queue:
+        if str(existing.get('slug', '')).lower() == str(details['slug']).lower():
+            return jsonify({'success': False, 'error': f"'{details['title']}' is already in your GeeksforGeeks queue."}), 400
+
+    solved_slugs = {str(x.get('slug', '')).lower() for x in load_gfg_solved()}
+    status = 'Already solved' if str(details['slug']).lower() in solved_slugs else 'Remaining'
+
+    new_item = {
+        'id': details['slug'],
+        'slug': details['slug'],
+        'title': details['title'],
+        'link': details['link'],
+        'difficulty': details['difficulty'],
+        'topic': details.get('topic', 'DSA'),
+        'account_status': status,
+        'starred': False,
+        'notes': '',
+        'stuck_reason': '',
+        'added_at': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    }
+    queue.insert(0, new_item)
+    save_gfg_queue(queue)
+    return jsonify({'success': True, 'problem': new_item})
+
+@app.route('/api/gfg/queue/toggle_status', methods=['POST'])
+def api_gfg_queue_toggle():
+    data = request.json or {}
+    slug = str(data.get('slug', '')).lower()
+    new_status = data.get('status')
+    queue = load_gfg_queue()
+    for q in queue:
+        if str(q.get('slug', '')).lower() == slug:
+            cur = q.get('account_status', 'Remaining')
+            q['account_status'] = new_status or ('Remaining' if cur == 'Already solved' else 'Already solved')
+            if q['account_status'] != 'Not able to solve':
+                q['stuck_reason'] = ''
+            save_gfg_queue(queue)
+            return jsonify({'success': True, 'status': q['account_status']})
+    return jsonify({'success': False, 'error': 'Not found'}), 404
+
+@app.route('/api/gfg/queue/toggle_star', methods=['POST'])
+def api_gfg_queue_star():
+    data = request.json or {}
+    slug = str(data.get('slug', '')).lower()
+    queue = load_gfg_queue()
+    for q in queue:
+        if str(q.get('slug', '')).lower() == slug:
+            q['starred'] = not q.get('starred', False)
+            save_gfg_queue(queue)
+            return jsonify({'success': True, 'starred': q['starred']})
+    return jsonify({'success': False, 'error': 'Not found'}), 404
+
+@app.route('/api/gfg/queue/save_notes', methods=['POST'])
+def api_gfg_queue_notes():
+    data = request.json or {}
+    slug = str(data.get('slug', '')).lower()
+    notes = data.get('notes', '')
+    queue = load_gfg_queue()
+    for q in queue:
+        if str(q.get('slug', '')).lower() == slug:
+            q['notes'] = notes
+            save_gfg_queue(queue)
+            return jsonify({'success': True})
+    return jsonify({'success': False, 'error': 'Not found'}), 404
+
+@app.route('/api/gfg/queue/mark_stuck', methods=['POST'])
+def api_gfg_queue_stuck():
+    data = request.json or {}
+    slug = str(data.get('slug', '')).lower()
+    reason = data.get('reason', '').strip()
+    is_reset = data.get('reset', False)
+    queue = load_gfg_queue()
+    for q in queue:
+        if str(q.get('slug', '')).lower() == slug:
+            if is_reset:
+                q['account_status'] = 'Remaining'
+                q['stuck_reason'] = ''
+            else:
+                q['account_status'] = 'Not able to solve'
+                q['stuck_reason'] = reason
+            save_gfg_queue(queue)
+            return jsonify({'success': True, 'status': q['account_status']})
+    return jsonify({'success': False, 'error': 'Not found'}), 404
+
+@app.route('/api/gfg/queue/delete', methods=['POST'])
+def api_gfg_queue_delete():
+    data = request.json or {}
+    slug = str(data.get('slug', '')).lower()
+    queue = [q for q in load_gfg_queue() if str(q.get('slug', '')).lower() != slug]
+    save_gfg_queue(queue)
+    return jsonify({'success': True})
+
+# ================= UNIFIED MULTI-PLATFORM SYNC =================
+
+@app.route('/api/sync_all', methods=['POST'])
+def api_sync_all():
+    cur = get_current_profile()
+    creds = get_profile_credentials()
+    summary = {}
+
+    if creds['has_leetcode']:
+        try:
+            slugs, titles, total = checker.fetch_submissions(creds['leetcode_session'], creds['leetcode_csrf'])
+            save_cached_submissions(slugs, titles, total)
+            problems = load_store()
+            for p in problems:
+                status, matched_by = match_problem(p['name'], p['link'], slugs, titles)
+                p['account_status'] = status
+                p['matched_by'] = matched_by
+            save_store(problems)
+            summary['leetcode'] = f"Synced ({total} submissions)"
+        except Exception as e:
+            summary['leetcode'] = f"Error: {e}"
+    else:
+        summary['leetcode'] = "Manual Mode (no cookies)"
+
+    cf_handle = cur.get('codeforces_handle', '').strip()
+    if cf_handle:
+        cf_res, cf_err = fetch_cf_user_data(cf_handle)
+        if cf_res:
+            save_cf_info(cf_res['user_info'])
+            save_cf_solved(cf_res['solved'])
+            summary['codeforces'] = f"Synced ({len(cf_res['solved'])} solved)"
+        else:
+            summary['codeforces'] = f"Error: {cf_err}"
+    else:
+        summary['codeforces'] = "No handle set"
+
+    gfg_handle = cur.get('gfg_handle', '').strip()
+    if gfg_handle:
+        gfg_res, gfg_err = fetch_gfg_user_data(gfg_handle)
+        if gfg_res:
+            save_gfg_info(gfg_res['user_info'])
+            save_gfg_solved(gfg_res['solved'])
+            summary['gfg'] = f"Synced ({len(gfg_res['solved'])} solved)"
+        else:
+            summary['gfg'] = f"Skipped/Blocked: {gfg_err}"
+    else:
+        summary['gfg'] = "No handle set"
+
+    gh_counts = {}
+    for plat in ('lc', 'cf', 'gfg'):
+        if get_platform_github_repo(plat):
+            gh_counts[plat] = len(refresh_platform_github_map_for(plat))
+    summary['github'] = gh_counts
+
+    return jsonify({'success': True, 'summary': summary})
 
 @app.route('/download')
 def download():
